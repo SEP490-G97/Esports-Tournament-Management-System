@@ -402,6 +402,16 @@ app.UseStaticFiles(new StaticFileOptions
     }
 });
 app.UseHttpsRedirection();
+// Người dùng đóng tab / chuyển trang giữa lúc request đang chờ database: request bị huỷ là chuyện bình thường, không phải
+// lỗi máy chủ — trả 499 (client đã đóng) và không ghi thành lỗi 500 trong nhật ký.
+app.Use(async (ctx, next) =>
+{
+    try { await next(); }
+    catch (OperationCanceledException) when (ctx.RequestAborted.IsCancellationRequested)
+    {
+        if (!ctx.Response.HasStarted) ctx.Response.StatusCode = 499;
+    }
+});
 app.UseRouting();
 app.UseSession();
 app.UseCors();

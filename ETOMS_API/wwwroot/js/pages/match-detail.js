@@ -113,6 +113,13 @@
             actions = (d.canManage ? '<a class="btn btn-primary" href="/result/dispute.html?id=' + d.openDisputeId + '">Xử lý tranh chấp</a>' : '') +
                 (mine ? '<a class="btn btn-ghost" href="/result/evidence.html?matchId=' + d.matchId + '">Bổ sung bằng chứng</a>' : '') +
                 '<a class="btn btn-ghost" href="/result/history.html?matchId=' + d.matchId + '">Xem diễn biến tranh chấp</a>';
+        } else if (d.status === 'PENDING' || (d.status === 'READY' && d.scheduledAt && Ui.parseUtc(d.scheduledAt) > new Date())) {
+            // Góp ý 29/11: chưa điểm danh / chưa tới giờ thi đấu thì chưa báo cáo tỉ số (máy chủ cũng chặn).
+            icon = '⏳';
+            title = d.status === 'PENDING' ? 'Chờ hai đội điểm danh' : 'Đã điểm danh — chờ tới giờ thi đấu';
+            text = d.status === 'PENDING'
+                ? 'Báo cáo tỉ số chỉ mở sau khi cả hai đội điểm danh xong và trận diễn ra.'
+                : 'Trận bắt đầu lúc ' + fmtFull(d.scheduledAt) + '. Đấu xong, đội trưởng mới báo cáo tỉ số.';
         } else if (open) {
             var deadline = d.reportDeadlineAt ? fmtFull(d.reportDeadlineAt) : '';
             if (mine) {

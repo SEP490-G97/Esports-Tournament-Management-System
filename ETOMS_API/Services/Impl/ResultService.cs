@@ -30,6 +30,17 @@ public class ResultService : IResultService
 
     private static readonly string[] OpenMatchStatuses = { "PENDING", "READY", "LIVE", "WAITING_REPORT" };
 
+    // Trận chỉ nhận báo cáo tỉ số khi đã DIỄN RA: cả hai đội điểm danh xong (READY trở đi) và đã tới giờ thi đấu.
+    // Trả về lý do chưa báo cáo được, hoặc null nếu được báo cáo.
+    private static string? NotStartedReason(Match match, DateTime nowUtc)
+    {
+        if (match.Status == "PENDING")
+            return "Trận chưa bắt đầu: cả hai đội phải điểm danh xong mới báo cáo tỉ số được.";
+        if (match.Status == "READY" && match.ScheduledAt is DateTime at && at > nowUtc)
+            return $"Trận chưa tới giờ thi đấu ({at.AddHours(7):HH:mm dd/MM/yyyy}). Báo cáo tỉ số sau khi trận diễn ra.";
+        return null;
+    }
+
     // ===== RES-01 (UC-27) =====
 
     public async Task<ReportSubmissionPageDto?> GetSubmissionPageAsync(int matchId, int captainAccountId)
@@ -57,6 +68,11 @@ public class ResultService : IResultService
         {
             canSubmit = false;
             reason = "Đội của bạn đã nộp báo cáo cho trận này.";
+        }
+        else if (NotStartedReason(match, DateTime.UtcNow) is { } notStarted)
+        {
+            canSubmit = false;
+            reason = notStarted;
         }
         else if (ReportDeadline.HasPassed(match.ReportDeadlineAt, DateTime.UtcNow))
         {
@@ -96,6 +112,11 @@ public class ResultService : IResultService
 
         var myTeamId = await ResolveCaptainTeamIdAsync(match, captainAccountId);
         if (myTeamId is null) return Result.Failure("Bạn không phải đội trưởng của đội nào trong trận này.");
+
+        // Góp ý 29/11: chưa điểm danh / chưa tới giờ thi đấu thì chưa báo cáo được (trước đây trận còn "chờ điểm danh"
+        // vẫn nộp được báo cáo, trận nhảy sang "chờ báo cáo" nên như thể đã điểm danh và trọng tài mất phần điểm danh).
+        if (NotStartedReason(match, DateTime.UtcNow) is { } notStarted)
+            return Result.Failure(notStarted, StatusCodes.Status409Conflict);
 
         // UC-30 A2: kết quả trận trước (đưa đội vào trận này) đang bị tranh chấp → trận này tạm đóng băng.
         if (await IsFrozenByUpstreamDisputeAsync(matchId))
