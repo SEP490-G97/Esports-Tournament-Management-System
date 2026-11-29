@@ -26,8 +26,9 @@ public sealed class NotificationsController : ControllerBase
         _db.Notifications.Where(n => n.AccountId == id && n.Channel != "EMAIL");
 
     [HttpGet]
-    public async Task<IActionResult> List([FromQuery] int page = 1, [FromQuery] int pageSize = 10, CancellationToken ct = default)
+    public async Task<IActionResult> List([FromQuery] int page = 1, [FromQuery] int pageSize = 10)
     {
+        var ct = CancellationToken.None;   // như UnreadCount: vài câu ngắn, chạy cho xong dù người dùng vừa đóng menu chuông
         if (_me.UserId is not int id) return Unauthorized();
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 30);
@@ -91,12 +92,15 @@ public sealed class NotificationsController : ControllerBase
         return null;
     }
 
+    // Chuông hỏi số chưa đọc rất thường xuyên (mỗi lần mở trang, có thông báo mới, quay lại tab). Không gắn token huỷ của
+    // request: một câu đếm ngắn, chạy cho xong; trước đây người dùng chuyển trang đúng lúc đang mở kết nối tới database ở
+    // xa thì ném TaskCanceledException (Visual Studio dừng ở đây, góp ý 29/11).
     [HttpGet("unread-count")]
-    public async Task<IActionResult> UnreadCount(CancellationToken ct)
+    public async Task<IActionResult> UnreadCount()
     {
         if (_me.UserId is not int id) return Unauthorized();
         Response.Headers.CacheControl = "no-store";
-        return Ok(new { unread = await Mine(id).CountAsync(n => !n.IsRead, ct) });
+        return Ok(new { unread = await Mine(id).CountAsync(n => !n.IsRead, CancellationToken.None) });
     }
 
     [HttpPost("{notificationId:int}/read")]
