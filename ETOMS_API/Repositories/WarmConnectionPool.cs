@@ -18,15 +18,27 @@ public sealed class WarmConnectionPool : IDisposable
 
     public WarmConnectionPool(string connectionString) => _connectionString = connectionString;
 
+    // Kết nối nằm chờ lâu hơn mức này thì hỏi thử máy chủ (Ping, 1 lượt) trước khi giao cho request.
+    private static readonly TimeSpan PingAfter = TimeSpan.FromSeconds(30);
+
     public MySqlConnection Rent()
     {
         while (_idle.TryDequeue(out var item))
         {
-            if (item.Conn.State == ConnectionState.Open && DateTime.UtcNow - item.ReturnedAt < MaxIdleAge)
+            var age = DateTime.UtcNow - item.ReturnedAt;
+            // State == Open chỉ là trạng thái phía máy mình: kết nối có thể đã bị mạng / tường lửa / máy chủ cắt ngầm
+            // (máy ngủ, đổi wifi, NAT hết hạn) → câu SQL đầu tiên ném "An existing connection was forcibly closed by the
+            // remote host" (lỗi 29/11 ở /api/notifications/unread-count). Chờ lâu thì Ping trước; hỏng thì bỏ, lấy cái khác.
+            if (item.Conn.State == ConnectionState.Open && age < MaxIdleAge && (age < PingAfter || SafePing(item.Conn)))
                 return item.Conn;
-            item.Conn.Dispose(); // quá cũ hoặc đã đóng → bỏ
+            item.Conn.Dispose(); // quá cũ, đã đóng hoặc không còn sống → bỏ
         }
         return new MySqlConnection(_connectionString); // EF tự mở ở câu SQL đầu tiên
+    }
+
+    private static bool SafePing(MySqlConnection conn)
+    {
+        try { return conn.Ping(); } catch { return false; }
     }
 
     public void Return(MySqlConnection conn)

@@ -107,6 +107,9 @@ var mysqlConnectionStringBuilder = new MySqlConnectionStringBuilder(connectionSt
 {
     CharacterSet = "utf8mb4"
 };
+// Gửi gói giữ kết nối (TCP keepalive) mỗi 30 giây: kết nối nằm chờ trong WarmConnectionPool không bị NAT / tường lửa
+// cắt ngầm vì im lặng lâu (lỗi "An existing connection was forcibly closed by the remote host", 29/11).
+if (mysqlConnectionStringBuilder.Keepalive == 0) mysqlConnectionStringBuilder.Keepalive = 30;
 var mysqlConnectionString = mysqlConnectionStringBuilder.ConnectionString;
 
 // Chỉ Web API (JSON) — không còn Razor View engine. Giao diện là HTML/CSS/JS thuần trong
