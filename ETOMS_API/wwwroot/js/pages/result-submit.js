@@ -10,6 +10,37 @@
         return '<div class="pending-banner">Hạn nộp báo cáo: <b>' + Ui.escapeHtml(text) + '</b>. Quá hạn mà chưa đủ hai báo cáo, trận sẽ chuyển cho Trọng tài phân xử.</div>';
     }
 
+    // Mỗi ván một ô chọn: đội bạn thắng / đối thủ thắng / chưa đá (ván không cần đá vì đã phân thắng thua).
+    function gameRowsHtml(page) {
+        var html = '';
+        for (var i = 1; i <= page.bestOf; i++) {
+            html += '<div class="pg-row"><span class="pg-no">Ván ' + i + '</span>' +
+                '<select class="select" name="game-' + i + '" aria-label="Đội thắng ván ' + i + '">' +
+                '<option value="">— Không đá / chưa đá —</option>' +
+                '<option value="M">' + Ui.escapeHtml(page.myTeamName) + ' (đội bạn) thắng</option>' +
+                '<option value="O">' + Ui.escapeHtml(page.opponentTeamName) + ' thắng</option></select></div>';
+        }
+        return html;
+    }
+
+    // Đếm tỉ số chung cuộc từ các ván + kiểm đúng luật BoN (máy chủ kiểm lại).
+    function tally(page) {
+        var need = Math.floor(page.bestOf / 2) + 1, winners = [], mine = 0, opp = 0, error = null, gap = false;
+        for (var i = 1; i <= page.bestOf; i++) {
+            var v = document.querySelector('[name="game-' + i + '"]').value;
+            if (!v) { gap = true; continue; }
+            if (gap) { error = 'Ván ' + i + ' có kết quả nhưng ván trước đó để trống — chọn liên tục từ ván 1.'; break; }
+            if (mine >= need || opp >= need) { error = 'Đã có đội thắng ' + need + ' ván trước ván ' + i + ' — trận kết thúc ở đó, bỏ chọn ván ' + i + '.'; break; }
+            winners.push(v); if (v === 'M') mine++; else opp++;
+        }
+        if (!error && !winners.length) error = 'Chọn đội thắng của từng ván đã đá.';
+        else if (!error && mine < need && opp < need) error = 'Bo' + page.bestOf + ' cần một đội thắng ' + need + ' ván — chọn đủ các ván đã đá.';
+        var box = document.getElementById('pg-total');
+        if (box) box.innerHTML = error ? '<span class="hint">' + Ui.escapeHtml(error) + '</span>'
+            : 'Tỉ số chung cuộc (hệ thống tự tính): <b>' + Ui.escapeHtml(page.myTeamName) + ' ' + mine + ' – ' + opp + ' ' + Ui.escapeHtml(page.opponentTeamName) + '</b>';
+        return { winners: winners, mine: mine, opp: opp, error: error };
+    }
+
     function render(page) {
         var root = document.getElementById('submit-root');
 
@@ -31,18 +62,15 @@
             '<div id="flash"></div>' +
             '<div class="card-etoms form-narrow"><div class="body">' +
             '<form id="submit-form" novalidate>' +
-            '<div class="field"><label>Tỉ số đội <strong class="text-cyan">' + Ui.escapeHtml(page.myTeamName) + '</strong> (đội bạn) <span class="req">*</span></label>' +
-            '<input name="MyScore" type="number" min="0" max="50" class="input" required />' +
-            '<span class="field-error" data-field-error="MyScore"></span></div>' +
-            '<div class="field"><label>Tỉ số đội đối thủ <span class="req">*</span></label>' +
-            '<input name="OpponentScore" type="number" min="0" max="50" class="input" required />' +
-            '<span class="field-error" data-field-error="OpponentScore"></span></div>' +
+            // Góp ý GVHD 30/11: báo cáo TỪNG VÁN — tỉ số chung cuộc hệ thống tự đếm, khi hai đội lệch thì so được từng ván.
+            '<div class="field"><label>Kết quả từng ván (Bo' + page.bestOf + ' — đội thắng ' + (Math.floor(page.bestOf / 2) + 1) + ' ván) <span class="req">*</span></label>' +
+            '<div class="pg-list">' + gameRowsHtml(page) + '</div>' +
+            '<div class="pg-total" id="pg-total"></div>' +
+            '<span class="field-error" data-field-error="GameWinners"></span></div>' +
             '<div class="field"><label>Minh chứng — ảnh, video hoặc file replay <span class="req">*</span></label>' +
             '<input type="file" name="evidenceFiles" class="input" multiple accept=".jpg,.jpeg,.png,.webp,.mp4,.webm,.mov,.rofl,.dem" required />' +
             '<div class="hint">Ảnh tối đa 8MB, video tối đa 100MB, file replay tối đa 30MB. Có thể chọn nhiều file.</div>' +
             '<span class="field-error" data-field-error="evidenceFiles"></span></div>' +
-            '<div class="field mb-2"><label>Tỉ số từng ván (tùy chọn, dùng cho Bo3/Bo5)</label>' +
-            '<input name="PerGameScores" class="input" placeholder="Ví dụ: 1-0, 0-1, 1-0" maxlength="200" /></div>' +
             '<div class="alert" style="background:rgba(246,167,35,.1);border:1px solid rgba(246,167,35,.3);color:var(--warn);margin-top:18px">Nộp kết quả? Báo cáo đã nộp không thể sửa hoặc rút lại.</div>' +
             '<div class="btn-row"><button type="submit" class="btn btn-primary">Xác nhận nộp báo cáo</button>' +
             '<a href="/bracket/view.html?id=' + page.tournamentId + '" class="btn btn-ghost">Hủy</a></div>' +
@@ -50,14 +78,18 @@
 
         var form = document.getElementById('submit-form');
         var flash = document.getElementById('flash');
+        form.addEventListener('change', function () { tally(page); });
+        tally(page);
         form.addEventListener('submit', async function (e) {
             e.preventDefault();
             Ui.clearAlert(flash);
             Ui.clearFieldErrors(form);
+            var t = tally(page);
+            if (t.error) { Ui.applyFieldErrors(form, { GameWinners: t.error }); return; }
             var fd = new FormData();
-            fd.append('MyScore', form.querySelector('[name="MyScore"]').value);
-            fd.append('OpponentScore', form.querySelector('[name="OpponentScore"]').value);
-            fd.append('PerGameScores', form.querySelector('[name="PerGameScores"]').value);
+            fd.append('MyScore', t.mine);
+            fd.append('OpponentScore', t.opp);
+            fd.append('GameWinners', t.winners.join(','));
             Array.from(form.querySelector('[name="evidenceFiles"]').files).forEach(function (f) { fd.append('evidenceFiles', f); });
             try {
                 var res = await Api.postForm('/api/matches/' + matchId + '/result/submission', fd);

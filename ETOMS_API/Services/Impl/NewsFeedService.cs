@@ -87,12 +87,12 @@ public sealed class NewsFeedService
     // wwwroot/images/games/banners/<mã>.jpg (thả ảnh vào là dùng, không cần sửa DB). Nhớ 10 phút.
     public async Task<List<GameInfo>> GetGamesAsync(CancellationToken ct)
     {
-        if (_cache.TryGetValue("news-games", out List<GameInfo>? cached) && cached is not null) return cached;
+        if (_cache.TryGetValue(ETOMS_API.Repositories.DataStamp.Key("news-games"), out List<GameInfo>? cached) && cached is not null) return cached;
         var games = await _uow.Repository<Game>().Query().AsNoTracking()
             .Where(g => g.Status == "ACTIVE").OrderBy(g => g.GameId)
             .Select(g => new { g.ShortCode, g.Title, g.LogoUrl, g.BannerUrl }).ToListAsync(ct);
         var list = games.Select(g => new GameInfo(g.ShortCode, g.Title, g.LogoUrl, g.BannerUrl ?? LocalBanner(g.ShortCode))).ToList();
-        _cache.Set("news-games", list, TimeSpan.FromMinutes(10));
+        _cache.Set(ETOMS_API.Repositories.DataStamp.Key("news-games"), list, TimeSpan.FromMinutes(10));
         return list;
     }
 

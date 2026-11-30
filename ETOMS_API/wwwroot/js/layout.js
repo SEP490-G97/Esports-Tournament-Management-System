@@ -704,3 +704,10 @@
     // layout.js nạp ở cuối <body>, trước script trang (defer): lúc này khung "Đang tải..." còn nguyên.
     markLoadingStates();
 })();
+
+// Góp ý GVHD 30/11 "sang trang mới thì dữ liệu phải cập nhật luôn, không phải đợi tải lại": trình duyệt hiện lại trang
+// từ bộ nhớ (bfcache) khi bấm Quay lại / Tiến tới — trang đó mang dữ liệu cũ, nên tải lại để lấy dữ liệu mới.
+// (Quay lại mà trang không nằm trong bfcache thì trang chạy lại từ đầu và tự hỏi máy chủ — không cần làm gì thêm.)
+window.addEventListener('pageshow', function (e) {
+    if (e.persisted) location.reload();
+});

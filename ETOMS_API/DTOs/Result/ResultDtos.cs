@@ -34,6 +34,11 @@ public class SubmitReportRequest
 
     [StringLength(200, ErrorMessage = "Tỉ số từng ván tối đa 200 ký tự.")]   // cột MatchReport.PerGameScores VARCHAR(200)
     public string? PerGameScores { get; set; }
+
+    // Góp ý 30/11: đội thắng từng ván theo góc nhìn đội báo cáo, "M" = đội mình, "O" = đối thủ, vd "M,O,M".
+    // Có giá trị thì tỉ số chung cuộc do hệ thống đếm (bỏ qua MyScore/OpponentScore gửi lên) và lưu được để so từng ván.
+    [StringLength(40)]
+    public string? GameWinners { get; set; }
 }
 
 // ===== RES-04/RES-09 (UC-39): Minh chứng + lịch sử phán quyết công khai =====
@@ -150,6 +155,19 @@ public class DisputeDetailDto
     public string AppealStatus { get; set; } = "NONE";
     public string? AppealOutcomeNote { get; set; }
     public bool CanRule { get; set; }
+    // Góp ý 30/11: so từng ván giữa hai báo cáo (và tỉ số trực tiếp trọng tài ghi nếu có).
+    public int BestOf { get; set; }
+    public List<DisputeGameDto> Games { get; set; } = new();
+}
+
+// Một ván trong hồ sơ tranh chấp: đội thắng theo báo cáo của đội A, của đội B và theo tỉ số trực tiếp ("A"/"B"/null).
+public class DisputeGameDto
+{
+    public int GameNo { get; set; }
+    public string? ByTeamA { get; set; }
+    public string? ByTeamB { get; set; }
+    public string? Live { get; set; }
+    public bool Agreed { get; set; }
 }
 
 // ===== RES-07 (UC-32): Phán quyết VAR (Force Update) =====
@@ -166,6 +184,11 @@ public class ForceUpdateRequest
 
     // true = không đội nào thắng (hủy kết quả, vd cả hai gian lận) — MSG-RES-004 áp dụng cho cả 2 trường hợp.
     public bool IsVoid { get; set; }
+
+    // Góp ý 30/11: phán quyết theo TỪNG VÁN — đội thắng mỗi ván "A,B,A". Ván hai báo cáo đã khớp được giữ nguyên;
+    // có giá trị thì ScoreA/ScoreB do hệ thống đếm từ danh sách này.
+    [StringLength(40)]
+    public string? GameWinners { get; set; }
 
     // Góp ý 23/11 (mục 15): xác nhận MỘT đội gian lận → đội đó bị tước quyền thi đấu, đối thủ thắng trắng và đi tiếp
     // (cùng luồng MAT-11 / UC-24). Có giá trị thì bỏ qua ScoreA/ScoreB/IsVoid.

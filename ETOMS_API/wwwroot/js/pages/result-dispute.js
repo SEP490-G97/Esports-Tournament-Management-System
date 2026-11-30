@@ -63,6 +63,19 @@
                 '</div></div>';
         }
 
+        // Góp ý GVHD 30/11: so TỪNG VÁN giữa hai báo cáo (và tỉ số trực tiếp trọng tài ghi nếu có).
+        var perGame = d.games && d.games.length > 0;
+        function sideName(s) { return s === 'A' ? d.teamAName : s === 'B' ? d.teamBName : '—'; }
+        var gamesHtml = !perGame ? '' :
+            '<div class="section-title">So từng ván</div><div class="table-wrap"><table class="data-table"><thead><tr>' +
+            '<th>Ván</th><th>' + Ui.escapeHtml(d.teamAName) + ' khai</th><th>' + Ui.escapeHtml(d.teamBName) + ' khai</th><th>Trọng tài ghi trực tiếp</th><th></th></tr></thead><tbody>' +
+            d.games.filter(function (g) { return g.byTeamA || g.byTeamB || g.live; }).map(function (g) {
+                return '<tr><td>Ván ' + g.gameNo + '</td><td>' + Ui.escapeHtml(sideName(g.byTeamA)) + '</td><td>' + Ui.escapeHtml(sideName(g.byTeamB)) + '</td>' +
+                    '<td>' + Ui.escapeHtml(g.live ? sideName(g.live) : '—') + '</td>' +
+                    '<td>' + (g.agreed ? '<span class="badge badge-active">Khớp</span>' : '<span class="badge badge-danger">Lệch</span>') + '</td></tr>';
+            }).join('') + '</tbody></table></div>' +
+            '<div class="hint mt-1">Ván hai đội khai giống nhau được hệ thống giữ nguyên; trọng tài chỉ cần xem minh chứng các ván lệch.</div>';
+
         var ruleFormHtml = '';
         if (d.canRule) {
             ruleFormHtml =
@@ -75,11 +88,24 @@
                 '<label class="ruling-option"><input type="radio" name="Outcome" value="CHEAT" /> <span><b>Một đội gian lận</b><small>Đội vi phạm bị tước quyền thi đấu (rời giải); đối thủ thắng và đi tiếp.</small></span></label>' +
                 '<label class="ruling-option"><input type="radio" name="Outcome" value="VOID" /> <span><b>Hủy kết quả</b><small>Không đội nào thắng (cả hai vi phạm). Sau đó Ban tổ chức xử thắng trắng hoặc cho đấu lại ở trang trận.</small></span></label>' +
                 '</div>' +
-                '<div class="row g-3 mt-1" data-outcome="SCORE"><div class="col-6"><label>Tỉ số ' + Ui.escapeHtml(d.teamAName) + '</label>' +
-                '<input name="ScoreA" type="number" min="0" max="50" class="input" /></div>' +
-                '<div class="col-6"><label>Tỉ số ' + Ui.escapeHtml(d.teamBName) + '</label>' +
-                '<input name="ScoreB" type="number" min="0" max="50" class="input" /></div>' +
-                '<span class="field-error col-12" data-field-error="ScoreA"></span></div>' +
+                (perGame
+                    // Góp ý GVHD 30/11: phán quyết TỪNG VÁN — ván hai đội khai giống nhau giữ nguyên, chỉ chọn đội thắng ở ván lệch;
+                    // tỉ số chung cuộc hệ thống tự tính.
+                    ? '<div class="mt-2" data-outcome="SCORE"><div class="pg-list">' + d.games.map(function (g) {
+                        if (g.agreed) return '<div class="pg-row"><span class="pg-no">Ván ' + g.gameNo + '</span><span class="pg-fixed">' + Ui.escapeHtml(sideName(g.byTeamA)) + ' thắng <span class="badge badge-active ms-1">Hai đội khớp</span></span>' +
+                            '<input type="hidden" name="rg-' + g.gameNo + '" value="' + g.byTeamA + '"></div>';
+                        var pre = g.live || '';
+                        return '<div class="pg-row"><span class="pg-no">Ván ' + g.gameNo + '</span><select class="select" name="rg-' + g.gameNo + '">' +
+                            '<option value="">— Không đá —</option>' +
+                            '<option value="A"' + (pre === 'A' ? ' selected' : '') + '>' + Ui.escapeHtml(d.teamAName) + ' thắng</option>' +
+                            '<option value="B"' + (pre === 'B' ? ' selected' : '') + '>' + Ui.escapeHtml(d.teamBName) + ' thắng</option></select></div>';
+                    }).join('') + '</div><div class="pg-total" id="rg-total"></div><span class="field-error" data-field-error="GameWinners"></span>' +
+                    '<input type="hidden" name="ScoreA"><input type="hidden" name="ScoreB"><span class="field-error" data-field-error="ScoreA"></span></div>'
+                    : '<div class="row g-3 mt-1" data-outcome="SCORE"><div class="col-6"><label>Tỉ số ' + Ui.escapeHtml(d.teamAName) + '</label>' +
+                    '<input name="ScoreA" type="number" min="0" max="50" class="input" /></div>' +
+                    '<div class="col-6"><label>Tỉ số ' + Ui.escapeHtml(d.teamBName) + '</label>' +
+                    '<input name="ScoreB" type="number" min="0" max="50" class="input" /></div>' +
+                    '<span class="field-error col-12" data-field-error="ScoreA"></span></div>') +
                 '<div class="field mt-3" data-outcome="CHEAT" hidden><label>Đội vi phạm</label><select name="CheatTeam" class="select">' +
                 '<option value="' + Number(d.teamAId) + '">' + Ui.escapeHtml(d.teamAName) + '</option>' +
                 '<option value="' + Number(d.teamBId) + '">' + Ui.escapeHtml(d.teamBName) + '</option></select>' +
@@ -114,7 +140,7 @@
             '<div class="page-head"><h1>' + Ui.escapeHtml(d.teamAName) + ' vs ' + Ui.escapeHtml(d.teamBName) + '</h1>' +
             '<p>' + reasonLabel(d.openReason) + ' <span class="badge ' + statusBadgeClass(d.status) + ' ms-2">' + statusLabel(d.status) + '</span></p></div>' +
             flaggedBanner +
-            '<div class="section-title mt-0">Hai báo cáo</div>' + reportsHtml + chatHtml + resolvedHtml + ruleFormHtml + appealFormHtml +
+            '<div class="section-title mt-0">Hai báo cáo</div>' + reportsHtml + gamesHtml + chatHtml + resolvedHtml + ruleFormHtml + appealFormHtml +
             '<div class="btn-row mt-4">' +
             '<a class="btn btn-ghost" href="/result/disputes.html">← Về hàng đợi tranh chấp</a>' +
             '<a class="btn btn-ghost" href="/result/history.html?matchId=' + d.matchId + '">Xem lịch sử trận</a>' +
@@ -128,12 +154,36 @@
                     forceForm.querySelectorAll('[data-outcome]').forEach(function (b) { b.hidden = b.dataset.outcome !== outcomeOf(); });
                 });
             });
+            // Phán quyết theo ván: đếm tỉ số + kiểm luật BoN (máy chủ kiểm lại).
+            var ruledTally = function () {
+                if (!perGame) return null;
+                var need = Math.floor(d.bestOf / 2) + 1, list = [], a = 0, b = 0, err = null, gap = false;
+                d.games.forEach(function (g) {
+                    if (err) return;
+                    var el = forceForm.querySelector('[name="rg-' + g.gameNo + '"]');
+                    var v = el ? el.value : '';
+                    if (!v) { gap = true; return; }
+                    if (gap) { err = 'Ván ' + g.gameNo + ' có kết quả nhưng ván trước để trống.'; return; }
+                    if (a >= need || b >= need) { err = 'Đã có đội thắng ' + need + ' ván trước ván ' + g.gameNo + ' — bỏ chọn ván ' + g.gameNo + '.'; return; }
+                    list.push(v); if (v === 'A') a++; else b++;
+                });
+                if (!err && a < need && b < need) err = 'Bo' + d.bestOf + ' cần một đội thắng ' + need + ' ván.';
+                var box = document.getElementById('rg-total');
+                if (box) box.innerHTML = err ? '<span class="hint">' + Ui.escapeHtml(err) + '</span>'
+                    : 'Tỉ số chung cuộc (hệ thống tự tính): <b>' + Ui.escapeHtml(d.teamAName) + ' ' + a + ' – ' + b + ' ' + Ui.escapeHtml(d.teamBName) + '</b>';
+                forceForm.querySelector('[name="ScoreA"]').value = err ? '' : a;
+                forceForm.querySelector('[name="ScoreB"]').value = err ? '' : b;
+                return { list: list, err: err };
+            };
+            if (perGame) { forceForm.addEventListener('change', ruledTally); ruledTally(); }
             forceForm.addEventListener('submit', async function (e) {
                 e.preventDefault();
                 var flash = document.getElementById('flash');
                 Ui.clearAlert(flash);
                 Ui.clearFieldErrors(forceForm);
                 var outcome = outcomeOf();
+                var rt = outcome === 'SCORE' ? ruledTally() : null;
+                if (rt && rt.err) { Ui.applyFieldErrors(forceForm, { GameWinners: rt.err }); return; }
                 var a = parseInt(forceForm.querySelector('[name="ScoreA"]').value, 10);
                 var b = parseInt(forceForm.querySelector('[name="ScoreB"]').value, 10);
                 if (outcome === 'SCORE' && (isNaN(a) || isNaN(b) || a === b)) {
@@ -154,6 +204,7 @@
                         ScoreB: outcome === 'SCORE' ? b : 0,
                         IsVoid: outcome === 'VOID',
                         DisqualifyTeamId: outcome === 'CHEAT' ? parseInt(forceForm.querySelector('[name="CheatTeam"]').value, 10) : null,
+                        GameWinners: rt ? rt.list.join(',') : null,
                         Reason: forceForm.querySelector('[name="Reason"]').value
                     });
                     Ui.setFlash(res.message, 'success');

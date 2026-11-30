@@ -29,7 +29,7 @@ public class BracketViewApiController : ApiControllerBase
     [HttpGet]
     public async Task<IActionResult> Get(int tournamentId)
     {
-        var cacheKey = $"bracket-view:{tournamentId}";
+        var cacheKey = ETOMS_API.Repositories.DataStamp.Key($"bracket-view:{tournamentId}");   // đổi dữ liệu là đổi khóa (DataStamp)
         if (!_currentUser.IsAuthenticated && _cache.TryGetValue(cacheKey, out BracketViewDto? cached))
             return Ok(new { message = string.Empty, data = cached });
 

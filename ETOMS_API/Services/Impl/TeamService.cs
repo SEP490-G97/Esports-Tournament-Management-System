@@ -755,7 +755,7 @@ public class TeamService : ITeamService
 
     // Danh mục game gần như không đổi — nhớ 60 giây để ô lọc không tốn một lượt database ở xa mỗi lần mở trang.
     public async Task<IReadOnlyList<GameOptionDto>> GetActiveGamesAsync()
-        => (await _cache.GetOrCreateAsync("lookup:active-games", async e =>
+        => (await _cache.GetOrCreateAsync(ETOMS_API.Repositories.DataStamp.Key("lookup:active-games"), async e =>
         {
             e.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(60);
             return (IReadOnlyList<GameOptionDto>)await _uow.Repository<Game>().Query()
