@@ -139,6 +139,24 @@ public class ResultService : IResultService
         if (myTeamId == match.TeamAid) { scoreA = request.MyScore; scoreB = request.OpponentScore; }
         else { scoreA = request.OpponentScore; scoreB = request.MyScore; }
 
+        // Góp ý 30/11: báo cáo theo TỪNG VÁN (M = đội mình, O = đối thủ). Hệ thống kiểm đúng luật BoN, tự đếm tỉ số chung
+        // cuộc và lưu danh sách ván dạng A/B để khi lệch thì so được từng ván.
+        var perGameStored = request.PerGameScores;
+        if (!string.IsNullOrWhiteSpace(request.GameWinners))
+        {
+            var mine = myTeamId == match.TeamAid ? 'A' : 'B';
+            var opp = mine == 'A' ? 'B' : 'A';
+            var tokens = request.GameWinners.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(t => t.ToUpperInvariant()).ToList();
+            if (tokens.Count == 0 || tokens.Any(t => t is not ("M" or "O")))
+                return Result.FieldFailure(nameof(request.GameWinners), "Chọn đội thắng của từng ván.");
+            var winners = tokens.Select(t => t == "M" ? mine : opp).ToList();
+            if (PerGameResult.Validate(winners, match.BestOf) is { } bad)
+                return Result.FieldFailure(nameof(request.GameWinners), bad);
+            (scoreA, scoreB) = PerGameResult.Count(winners);
+            perGameStored = PerGameResult.ToStored(winners);
+        }
+
         var report = new MatchReport
         {
             MatchId = matchId,
@@ -146,7 +164,7 @@ public class ResultService : IResultService
             ReportedByAccountId = captainAccountId,
             ReportedScoreA = scoreA,
             ReportedScoreB = scoreB,
-            PerGameScores = request.PerGameScores,
+            PerGameScores = perGameStored,
             Status = "SUBMITTED"
         };
         await _uow.Repository<MatchReport>().AddAsync(report);
@@ -227,6 +245,37 @@ public class ResultService : IResultService
                 Reason = "Hai báo cáo mù khớp nhau."
             });
 
+            // Hai báo cáo cùng danh sách ván → ghi kết quả từng ván của trận (MatchGame) để xem lại.
+            var gA = PerGameResult.ParseStored(repA.PerGameScores);
+            var gB = PerGameResult.ParseStored(repB.PerGameScores);
+            if (gA is not null && gB is not null && gA.SequenceEqual(gB)) await SaveGameWinnersAsync(match, gA, null);
+
+            await _uow.SaveChangesAsync();
+            if (match.WinnerTeamId.HasValue)
+                await AdvanceWinnerAsync(match, match.WinnerTeamId.Value);
+        }
+        else if (await LiveGameWinnersAsync(match) is { } live)
+        {
+            // Góp ý 30/11 "hệ thống xử lý thay vì bằng tay": hai báo cáo lệch nhưng trọng tài đã ghi kết quả TỪNG VÁN ngay
+            // trong trận (Tỉ số trực tiếp) và đủ phân thắng thua → hệ thống tự xác nhận theo bản ghi đó, không cần mở tranh chấp.
+            var (la, lb) = PerGameResult.Count(live);
+            match.ScoreA = la;
+            match.ScoreB = lb;
+            match.WinnerTeamId = la > lb ? match.TeamAid : match.TeamBid;
+            match.Status = "VERIFIED";
+            match.ResultSource = "VAR_RULING";
+            match.VerifiedAt = DateTime.UtcNow;
+            _uow.Repository<Match>().Update(match);
+            foreach (var r in reports) { r.Status = "CONFLICTING"; _uow.Repository<MatchReport>().Update(r); }
+            await _uow.Repository<AuditLog>().AddAsync(new AuditLog
+            {
+                ActorAccountId = null, TournamentId = match.TournamentId, ActionType = "AUTO_VERIFY", ObjectType = "MATCH", ObjectId = match.MatchId,
+                AfterValue = $"ScoreA={la};ScoreB={lb};WinnerTeamId={match.WinnerTeamId};Games={PerGameResult.ToStored(live)}",
+                Reason = "Hai báo cáo lệch nhau; hệ thống tự xác nhận theo kết quả từng ván trọng tài ghi trực tiếp trong trận."
+            });
+            await NotifyTeamsAsync(match, "MATCH_RESULT", "Kết quả trận đã được xác nhận",
+                $"Trận #{match.MatchId}: báo cáo của hai đội lệch nhau nên hệ thống dùng kết quả từng ván trọng tài ghi trực tiếp trong trận — tỉ số {la}-{lb}.",
+                "/match/detail.html?id=" + match.MatchId);
             await _uow.SaveChangesAsync();
             if (match.WinnerTeamId.HasValue)
                 await AdvanceWinnerAsync(match, match.WinnerTeamId.Value);
@@ -253,6 +302,47 @@ public class ResultService : IResultService
                 $"Trận #{match.MatchId}: báo cáo tỉ số của hai đội không khớp nên trận chuyển sang tranh chấp. Trọng tài sẽ xem bằng chứng và ra phán quyết; kết quả sẽ được thông báo cho cả hai đội.",
                 "/result/history.html?matchId=" + match.MatchId);
             await _uow.SaveChangesAsync();
+        }
+    }
+
+    // Kết quả từng ván trọng tài/BTC ghi trực tiếp (bảng MatchGame, mục Tỉ số trực tiếp), dạng A/B liên tục từ ván 1.
+    // Trả null nếu chưa ghi đủ để phân thắng thua theo luật BoN.
+    private async Task<List<char>?> LiveGameWinnersAsync(Match match)
+    {
+        var games = await _uow.Repository<MatchGame>().Query().AsNoTracking()
+            .Where(g => g.MatchId == match.MatchId && g.WinnerTeamId != null)
+            .OrderBy(g => g.GameNo).Select(g => new { g.GameNo, g.WinnerTeamId }).ToListAsync();
+        var list = new List<char>();
+        foreach (var g in games)
+        {
+            if (g.GameNo != list.Count + 1) break;   // thiếu ván giữa chừng → dừng
+            if (g.WinnerTeamId == match.TeamAid) list.Add('A');
+            else if (g.WinnerTeamId == match.TeamBid) list.Add('B');
+            else return null;
+        }
+        return list.Count > 0 && PerGameResult.Validate(list, match.BestOf) is null ? list : null;
+    }
+
+    // Ghi kết quả từng ván chốt cuối vào MatchGame (ván có sẵn thì cập nhật đội thắng, ván thừa thì bỏ đội thắng).
+    private async Task SaveGameWinnersAsync(Match match, IReadOnlyList<char> winners, int? byAccountId)
+    {
+        var existing = await _uow.Repository<MatchGame>().Query().Where(g => g.MatchId == match.MatchId).ToListAsync();
+        for (var i = 0; i < winners.Count; i++)
+        {
+            var winner = winners[i] == 'A' ? match.TeamAid : match.TeamBid;
+            var row = existing.FirstOrDefault(g => g.GameNo == i + 1);
+            if (row is null)
+                await _uow.Repository<MatchGame>().AddAsync(new MatchGame { MatchId = match.MatchId, GameNo = i + 1, WinnerTeamId = winner, UpdatedByAccountId = byAccountId, UpdatedAt = DateTime.UtcNow });
+            else if (row.WinnerTeamId != winner)
+            {
+                row.WinnerTeamId = winner; row.UpdatedByAccountId = byAccountId; row.UpdatedAt = DateTime.UtcNow;
+                _uow.Repository<MatchGame>().Update(row);
+            }
+        }
+        foreach (var extra in existing.Where(g => g.GameNo > winners.Count && g.WinnerTeamId != null))
+        {
+            extra.WinnerTeamId = null; extra.UpdatedByAccountId = byAccountId; extra.UpdatedAt = DateTime.UtcNow;
+            _uow.Repository<MatchGame>().Update(extra);
         }
     }
 
@@ -913,8 +1003,35 @@ public class ResultService : IResultService
             AppealReason = dispute.AppealReason,
             AppealStatus = dispute.AppealStatus,
             AppealOutcomeNote = dispute.AppealOutcomeNote,
-            CanRule = dispute.Status == "UNDER_REVIEW"
+            CanRule = dispute.Status == "UNDER_REVIEW",
+            BestOf = match.BestOf,
+            Games = await CompareGamesAsync(match, reports)
         };
+    }
+
+    // Góp ý 30/11: so TỪNG VÁN giữa báo cáo của đội A, đội B và tỉ số trực tiếp (nếu trọng tài đã ghi). Ván hai đội cùng
+    // khai một đội thắng là "khớp" — trọng tài chỉ cần xem các ván lệch.
+    private async Task<List<DisputeGameDto>> CompareGamesAsync(Match match, List<MatchReport> reports)
+    {
+        var byA = PerGameResult.ParseStored(reports.FirstOrDefault(r => r.TeamId == match.TeamAid)?.PerGameScores);
+        var byB = PerGameResult.ParseStored(reports.FirstOrDefault(r => r.TeamId == match.TeamBid)?.PerGameScores);
+        var liveRows = await _uow.Repository<MatchGame>().Query().AsNoTracking()
+            .Where(g => g.MatchId == match.MatchId && g.WinnerTeamId != null).ToListAsync();
+        string? LiveOf(int no)
+        {
+            var w = liveRows.FirstOrDefault(g => g.GameNo == no)?.WinnerTeamId;
+            return w == null ? null : w == match.TeamAid ? "A" : w == match.TeamBid ? "B" : null;
+        }
+        if (byA is null && byB is null && liveRows.Count == 0) return new();
+        var count = Math.Max(match.BestOf, Math.Max(byA?.Count ?? 0, byB?.Count ?? 0));
+        var list = new List<DisputeGameDto>();
+        for (var i = 0; i < count; i++)
+        {
+            string? a = byA is not null && i < byA.Count ? byA[i].ToString() : null;
+            string? b = byB is not null && i < byB.Count ? byB[i].ToString() : null;
+            list.Add(new DisputeGameDto { GameNo = i + 1, ByTeamA = a, ByTeamB = b, Live = LiveOf(i + 1), Agreed = a is not null && a == b });
+        }
+        return list;
     }
 
     // ===== RES-07 (UC-32) =====
@@ -966,6 +1083,24 @@ public class ResultService : IResultService
                 (recomputedDq ? " Thứ hạng và điểm của giải đã được tính lại." : ""));
         }
 
+        // Góp ý 30/11: phán quyết theo TỪNG VÁN. Ván hai báo cáo đã khai giống nhau thì giữ nguyên (hệ thống đã xác nhận);
+        // trọng tài chọn đội thắng ở các ván lệch; tỉ số chung cuộc do hệ thống đếm, đúng luật BoN.
+        List<char>? ruledGames = null;
+        if (!request.IsVoid && !string.IsNullOrWhiteSpace(request.GameWinners))
+        {
+            ruledGames = PerGameResult.ParseLetters(request.GameWinners);
+            if (ruledGames is null) return Result.FieldFailure(nameof(request.GameWinners), "Chọn đội thắng của từng ván.");
+            var reps = await _uow.Repository<MatchReport>().Query().AsNoTracking().Where(r => r.MatchId == match.MatchId).ToListAsync();
+            var byA = PerGameResult.ParseStored(reps.FirstOrDefault(r => r.TeamId == match.TeamAid)?.PerGameScores);
+            var byB = PerGameResult.ParseStored(reps.FirstOrDefault(r => r.TeamId == match.TeamBid)?.PerGameScores);
+            for (var i = 0; byA is not null && byB is not null && i < Math.Min(byA.Count, byB.Count); i++)
+                if (byA[i] == byB[i] && (i >= ruledGames.Count || ruledGames[i] != byA[i]))
+                    return Result.FieldFailure(nameof(request.GameWinners), $"Ván {i + 1}: hai đội đã khai cùng một đội thắng nên hệ thống giữ nguyên kết quả ván này.");
+            if (PerGameResult.Validate(ruledGames, match.BestOf) is { } bad)
+                return Result.FieldFailure(nameof(request.GameWinners), bad);
+            (request.ScoreA, request.ScoreB) = PerGameResult.Count(ruledGames);
+        }
+
         dispute.Status = "RESOLVED";
         dispute.FinalScoreA = request.ScoreA;
         dispute.FinalScoreB = request.ScoreB;
@@ -1006,6 +1141,7 @@ public class ResultService : IResultService
             AfterValue = $"Status={match.Status};ScoreA={match.ScoreA};ScoreB={match.ScoreB};WinnerTeamId={match.WinnerTeamId}",
             Reason = request.Reason
         });
+        if (ruledGames is not null) await SaveGameWinnersAsync(match, ruledGames, adjudicatorAccountId);   // ghi kết quả từng ván đã phán quyết
 
         // Góp ý 25/11 (mở rộng 28/11): phán quyết xong phải báo hai đội — đội trưởng và thành viên.
         var names = await TeamNamesAsync(match);

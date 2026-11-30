@@ -35,7 +35,7 @@ public class HomeApiController : ApiControllerBase
     [HttpGet("summary")]
     public async Task<IActionResult> GetSummary()
     {
-        var cached = await _cache.GetOrCreateAsync(SummaryCacheKey, async entry =>
+        var cached = await _cache.GetOrCreateAsync(ETOMS_API.Repositories.DataStamp.Key(SummaryCacheKey), async entry =>
         {
             entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(60);   // 7 truy vấn; trang chủ, bảng xếp hạng, hồ sơ đều dùng
             return await BuildSummaryAsync();

@@ -28,7 +28,19 @@ public class BracketService : IBracketService
 
         var list = new List<SeedingTeamDto>();
         for (int i = 0; i < teams.Count; i++)
-            list.Add(new SeedingTeamDto { TeamId = teams[i].TeamId, Name = teams[i].Name, Tag = teams[i].Tag, SeedRank = i + 1 });
+            list.Add(new SeedingTeamDto { TeamId = teams[i].TeamId, Name = teams[i].Name, Tag = teams[i].Tag, SeedRank = i + 1, Elo = TeamElo.Start });
+
+        // Elo + bậc hạng (góp ý 30/11). Bậc tính theo vị trí Elo trong giải; bằng Elo thì đội duyệt trước đứng trước.
+        var gameId = await _uow.Repository<Tournament>().Query().Where(t => t.TournamentId == tournamentId).Select(t => t.GameId).FirstOrDefaultAsync();
+        var elo = await TeamElo.ComputeAsync(_uow, gameId);
+        foreach (var t in list)
+            if (elo.TryGetValue(t.TeamId, out var r)) { t.Elo = r.Elo; t.MatchesPlayed = r.Played; }
+        var byElo = list.OrderByDescending(t => t.Elo).ThenBy(t => t.SeedRank).ToList();
+        for (int i = 0; i < byElo.Count; i++)
+        {
+            byElo[i].Tier = TeamElo.TierOf(i, byElo.Count);
+            byElo[i].TierLabel = TeamElo.TierNames[byElo[i].Tier];
+        }
         return list;
     }
 
@@ -60,6 +72,21 @@ public class BracketService : IBracketService
         int? randomSeed = null;
         switch (request.SeedingMethod)
         {
+            // Góp ý 30/11: theo Elo — hạt giống 1 là đội Elo cao nhất; cây chuẩn (1 gặp 8, 4 gặp 5…) nên đội mạnh gặp nhau muộn.
+            case "BY_ELO":
+                seedOrder = approved.OrderByDescending(t => t.Elo).ThenBy(t => t.SeedRank).Select(t => t.TeamId).ToList();
+                request.SeedingMethod = "BY_RANKING";   // giá trị lưu xuống BracketNode (CHECK chỉ có 3 giá trị)
+                break;
+            // Góp ý 30/11: bốc thăm theo bậc hạng — ngẫu nhiên TRONG từng bậc (Kim cương, Bạch kim, Vàng, Bạc), rồi xếp bậc cao
+            // làm hạt giống trên. Với cây chuẩn: vòng đầu Kim cương gặp Bạc, Bạch kim gặp Vàng; hai đội Kim cương chỉ có thể gặp
+            // nhau từ bán kết. Vòng bảng chia "rắn bò" nên mỗi bảng có đội của mọi bậc.
+            case "TIER_DRAW":
+                randomSeed = Environment.TickCount;
+                var tierRng = new Random(randomSeed.Value);
+                seedOrder = approved.GroupBy(t => t.Tier).OrderBy(g => g.Key)
+                    .SelectMany(g => g.OrderBy(_ => tierRng.Next())).Select(t => t.TeamId).ToList();
+                request.SeedingMethod = "RANDOM_DRAW";
+                break;
             case "RANDOM_DRAW":
                 randomSeed = Environment.TickCount;
                 var rng = new Random(randomSeed.Value);
@@ -568,8 +595,12 @@ public class BracketService : IBracketService
         var tournament = await _uow.Repository<Tournament>().GetByIdAsync(tournamentId);
         if (tournament is null) return Result.Failure("Không tìm thấy giải đấu.");
         if (tournament.OrganizerAccountId != organizerAccountId) return Result.Failure("Chỉ ban tổ chức của giải được sửa nhánh đấu.");
-        if (tournament.BracketLockedAt != null) return Result.Failure("Nhánh đấu đã khóa — hãy mở khóa trước khi đổi chỗ đội.");
         if (teamAId == teamBId) return Result.Failure("Hãy kéo sang một đội khác.");
+        if (tournament.Status is "COMPLETED" or "CANCELLED") return Result.Failure("Giải đã kết thúc hoặc đã hủy.");
+        // Góp ý GVHD 30/11: điều chỉnh thủ công cả vòng loại trực tiếp (tứ kết, bán kết… — vd "thắng trận 1 gặp thắng trận 3"),
+        // không chỉ trước khi khóa / vòng bảng. Nhánh đã khóa (hoặc đội đã đá trận trước) thì đổi CẶP ĐẤU của hai trận sắp tới.
+        if (tournament.BracketLockedAt != null)
+            return await SwapUpcomingMatchSlotsAsync(tournament, teamAId, teamBId, organizerAccountId);
 
         var nodes = await _uow.Repository<BracketNode>().Query()
             .Where(n => n.TournamentId == tournamentId && (n.SeedTeamId == teamAId || n.SeedTeamId == teamBId)).ToListAsync();
@@ -581,7 +612,7 @@ public class BracketService : IBracketService
         bool InBracket(int id) => nodes.Any(n => n.SeedTeamId == id) || matches.Any(m => m.TeamAid == id || m.TeamBid == id);
         if (!InBracket(teamAId) || !InBracket(teamBId)) return Result.Failure("Đội không nằm trong nhánh đấu của giải này.");
         if (matches.Any(m => m.Status != "CANCELLED" && !NotPlayed(m)))
-            return Result.Failure("Một trong hai đội đã thi đấu hoặc có kết quả, không thể đổi chỗ.");
+            return await SwapUpcomingMatchSlotsAsync(tournament, teamAId, teamBId, organizerAccountId);   // đã đá vòng trước → đổi cặp trận sắp tới
 
         int Swap(int? id) => id == teamAId ? teamBId : teamAId;
         foreach (var n in nodes) { n.SeedTeamId = Swap(n.SeedTeamId); _uow.Repository<BracketNode>().Update(n); }
@@ -594,6 +625,68 @@ public class BracketService : IBracketService
 
         await _uow.SaveChangesAsync();
         return Result.Success("Đã đổi chỗ 2 đội trong nhánh đấu.");
+    }
+
+    // Góp ý GVHD 30/11: đổi cặp đấu ở vòng loại trực tiếp. Mỗi đội lấy trận SẮP TỚI của mình (chưa điểm danh, chưa báo cáo,
+    // chưa có kết quả); hai trận phải cùng giai đoạn loại trực tiếp và cùng vòng. Hai đội đổi chỗ cho nhau giữa hai trận đó
+    // — vd bán kết "thắng TK1 gặp thắng TK2" đổi thành "thắng TK1 gặp thắng TK3". Đội đi tiếp từ mỗi trận vẫn theo đúng sơ đồ.
+    private async Task<Result> SwapUpcomingMatchSlotsAsync(Tournament tournament, int teamAId, int teamBId, int organizerAccountId)
+    {
+        var candidates = await _uow.Repository<Match>().Query().Include(m => m.BracketNode)
+            .Where(m => m.TournamentId == tournament.TournamentId && m.Status == "PENDING" && m.WinnerTeamId == null
+                && m.ScoreA == null && m.ScoreB == null && m.TeamAcheckedInAt == null && m.TeamBcheckedInAt == null
+                && (m.TeamAid == teamAId || m.TeamBid == teamAId || m.TeamAid == teamBId || m.TeamBid == teamBId))
+            .ToListAsync();
+        var ids = candidates.Select(m => m.MatchId).ToList();
+        var reported = ids.Count == 0 ? new List<int>() : await _uow.Repository<MatchReport>().Query()
+            .Where(r => ids.Contains(r.MatchId)).Select(r => r.MatchId).Distinct().ToListAsync();
+        candidates = candidates.Where(m => !reported.Contains(m.MatchId)).ToList();
+
+        Match? Next(int teamId) => candidates.Where(m => m.TeamAid == teamId || m.TeamBid == teamId)
+            .OrderBy(m => m.BracketNode.StageNo).ThenBy(m => m.BracketNode.RoundNo).FirstOrDefault();
+        var mA = Next(teamAId);
+        var mB = Next(teamBId);
+        var names = await _uow.Repository<Team>().Query().Where(t => t.TeamId == teamAId || t.TeamId == teamBId)
+            .ToDictionaryAsync(t => t.TeamId, t => t.Name);
+        if (mA is null || mB is null)
+            return Result.Failure($"Đội {names.GetValueOrDefault(mA is null ? teamAId : teamBId, "này")} không có trận sắp tới nào chưa điểm danh / chưa báo cáo để đổi cặp.");
+        if (mA.MatchId == mB.MatchId) return Result.Failure("Hai đội đang gặp nhau ở cùng một trận — hãy chọn đội ở trận khác.");
+        if (mA.BracketNode.StageType != "KNOCKOUT" || mB.BracketNode.StageType != "KNOCKOUT")
+            return Result.Failure("Vòng bảng đã có trận đấu nên không đổi chỗ được; chỉ đổi cặp ở vòng loại trực tiếp.");
+        if (mA.BracketNode.StageNo != mB.BracketNode.StageNo || mA.BracketNode.RoundNo != mB.BracketNode.RoundNo)
+            return Result.Failure("Chỉ đổi cặp giữa hai trận cùng một vòng (vd hai trận bán kết).");
+
+        void Replace(Match m, int from, int to)
+        {
+            if (m.TeamAid == from) m.TeamAid = to; else if (m.TeamBid == from) m.TeamBid = to;
+            _uow.Repository<Match>().Update(m);
+        }
+        Replace(mA, teamAId, teamBId);
+        Replace(mB, teamBId, teamAId);
+        await _uow.Repository<AuditLog>().AddAsync(new AuditLog
+        {
+            ActorAccountId = organizerAccountId, TournamentId = tournament.TournamentId, ActionType = "FORCE_UPDATE",
+            ObjectType = "MATCH", ObjectId = mA.MatchId,
+            BeforeValue = $"Match {mA.MatchId} có đội {teamAId}; Match {mB.MatchId} có đội {teamBId}",
+            AfterValue = $"Match {mA.MatchId} có đội {teamBId}; Match {mB.MatchId} có đội {teamAId}",
+            Reason = "Ban tổ chức điều chỉnh cặp đấu vòng loại trực tiếp.", CreatedAt = DateTime.UtcNow
+        });
+        // Báo đội trưởng các đội của hai trận: cặp đấu đã đổi.
+        var teamIds = new[] { mA.TeamAid, mA.TeamBid, mB.TeamAid, mB.TeamBid }.Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToList();
+        var captains = await _uow.Repository<Team>().Query().Where(t => teamIds.Contains(t.TeamId)).Select(t => new { t.TeamId, t.CaptainAccountId }).ToListAsync();
+        foreach (var c in captains)
+        {
+            var m = mA.TeamAid == c.TeamId || mA.TeamBid == c.TeamId ? mA : mB;
+            await _uow.Repository<Notification>().AddAsync(new Notification
+            {
+                AccountId = c.CaptainAccountId, NotificationType = "SYSTEM", Channel = "IN_APP", IsRead = false, SentAt = DateTime.UtcNow,
+                Title = "Cặp đấu của đội đã thay đổi",
+                Body = $"Ban tổ chức giải {tournament.Name} đã điều chỉnh cặp đấu. Xem đối thủ mới ở trận #{m.MatchId}.",
+                LinkUrl = "/match/detail.html?id=" + m.MatchId
+            });
+        }
+        await _uow.SaveChangesAsync();
+        return Result.Success($"Đã đổi cặp: {names.GetValueOrDefault(teamAId)} sang trận #{mB.MatchId}, {names.GetValueOrDefault(teamBId)} sang trận #{mA.MatchId}.");
     }
 
     // Cầu nối tạm PickWinner đã bỏ — kết quả giờ vào qua IResultService (RES-01/02/07), đúng LI-01.

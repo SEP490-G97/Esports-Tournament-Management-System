@@ -63,6 +63,7 @@ var Api = (function () {
         } else {
             shared = {};
             r = await sendWrite(method, url, body, isForm);
+            if (r.ok) clearTabCache();
         }
         var json = null;
         if (r.text) {
@@ -78,8 +79,20 @@ var Api = (function () {
         return json || {};
     }
 
+    // Góp ý GVHD 30/11 "sang trang mới thì dữ liệu phải cập nhật luôn": ghi xong thì xoá bộ nhớ tạm trong tab
+    // (số đội, vai trò đơn vị… ở menu tài khoản — layout.js) để trang kế tiếp đọc dữ liệu mới, không đợi hết hạn.
+    function clearTabCache() {
+        try {
+            for (var i = sessionStorage.length - 1; i >= 0; i--) {
+                var k = sessionStorage.key(i);
+                if (k && k.indexOf('etoms-cache:') === 0) sessionStorage.removeItem(k);
+            }
+        } catch (e) { }
+    }
+
     async function send(method, url, body, isForm) {
-        var opts = { method: method, credentials: 'same-origin', headers: {} };
+        // cache: 'no-store' — trình duyệt không dùng bản JSON cũ đã lưu, luôn hỏi máy chủ.
+        var opts = { method: method, credentials: 'same-origin', headers: {}, cache: 'no-store' };
         if (body !== undefined && body !== null) {
             if (isForm) {
                 opts.body = body; // FormData — trình duyệt tự set Content-Type multipart boundary

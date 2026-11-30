@@ -30,7 +30,7 @@ public sealed class AdminStatsController : ControllerBase
     {
         months = Math.Clamp(months, 3, 12);
         Response.Headers.CacheControl = "no-store";
-        var data = await _cache.GetOrCreateAsync("admin-stats-" + months, async entry =>
+        var data = await _cache.GetOrCreateAsync(ETOMS_API.Repositories.DataStamp.Key("admin-stats-" + months), async entry =>
         {
             entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(60);
             // Không gắn token của yêu cầu: người xem rời trang giữa chừng thì vẫn đếm xong và giữ vào bộ nhớ đệm cho lần

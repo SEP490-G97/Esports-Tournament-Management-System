@@ -130,7 +130,7 @@ public sealed class TournamentDirectoryService : ITournamentDirectoryService
 
     // Ô lọc (game, khu vực) gần như không đổi — nhớ 60 giây, tiết kiệm 3 lượt database ở xa.
     public async Task<TournamentDirectoryFilters> GetFiltersAsync(CancellationToken ct)
-        => (await _cache.GetOrCreateAsync("lookup:directory-filters", async e =>
+        => (await _cache.GetOrCreateAsync(ETOMS_API.Repositories.DataStamp.Key("lookup:directory-filters"), async e =>
         {
             e.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(60);
             return await LoadFiltersAsync(ct);

@@ -2488,3 +2488,11 @@ input.has-eye { padding-right: 44px !important; }
 /* Form một hàng (.inline-form): dòng báo lỗi / kiểm email chiếm riêng một hàng dưới cùng, không đẩy lệch ô và nút (góp ý 28/11). */
 .inline-form .inline-full { flex: 0 0 100%; order: 99; margin-top: -4px; }
 .inline-form .inline-full:empty { display: none; }
+
+/* Góp ý GVHD 30/11 — báo cáo / phán quyết theo TỪNG VÁN; bảng Elo khi sinh nhánh. */
+.pg-list { display: grid; gap: 8px; }
+.pg-row { display: grid; grid-template-columns: 70px minmax(0, 1fr); align-items: center; gap: 10px; }
+.pg-no { font-weight: 700; color: var(--muted); }
+.pg-fixed { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-weight: 600; padding: 9px 12px; border: 1px dashed var(--border); border-radius: 10px; }
+.pg-total { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--panel-2); font-size: .92rem; }
+.seed-elo > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }

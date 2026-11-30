@@ -201,7 +201,7 @@ public sealed class AdminAdsController : ControllerBase
             .OrderBy(b => b.DisplayOrder).ThenByDescending(b => b.SystemBannerId).Take(6)
             .Select(b => new { b.SystemBannerId, b.Title, b.Description, b.ImageUrl, b.LinkUrl, b.BannerType })
             .ToListAsync(ct);
-        Response.Headers.CacheControl = "public, max-age=60";
+        Response.Headers.CacheControl = "no-cache";   // banner sửa xong phải hiện ngay (góp ý 30/11)
         return Ok(rows);
     }
 
@@ -216,7 +216,7 @@ public sealed class AdminAdsController : ControllerBase
             .Select(x => new { x.SystemBannerId, x.Title, x.Description, x.ImageUrl, x.LinkUrl, x.BannerType, x.StartAt, x.EndAt })
             .FirstOrDefaultAsync(ct);
         if (b is null) return Err("Sự kiện không tồn tại, đã kết thúc hoặc chưa bắt đầu.", 404);
-        Response.Headers.CacheControl = "public, max-age=60";
+        Response.Headers.CacheControl = "no-cache";   // banner sửa xong phải hiện ngay (góp ý 30/11)
         // Liên kết cũ trỏ ra ngoài (nhập trước khi có quy tắc này) thì không đưa ra trang.
         return Ok(new { b.SystemBannerId, b.Title, b.Description, b.ImageUrl, LinkUrl = b.LinkUrl is { } l && IsInternal(l) ? l : null, b.BannerType, b.StartAt, b.EndAt });
     }

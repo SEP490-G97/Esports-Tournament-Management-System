@@ -27,7 +27,7 @@ public class GroupStandingApiController : ApiControllerBase
     [HttpGet]
     public async Task<IActionResult> Get(int tournamentId)
     {
-        var cacheKey = $"standings:{tournamentId}";
+        var cacheKey = ETOMS_API.Repositories.DataStamp.Key($"standings:{tournamentId}");   // đổi dữ liệu là đổi khóa (DataStamp)
         if (!_currentUser.IsAuthenticated && _cache.TryGetValue(cacheKey, out GroupStandingBoardDto? cached))
             return Ok(new { message = string.Empty, data = cached });
 
