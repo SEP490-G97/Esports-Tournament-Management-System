@@ -375,44 +375,48 @@
         try { sessionStorage.setItem('etoms-cache:' + key, JSON.stringify({ val: val, exp: Date.now() + ttlMs })); } catch (e) { }
     }
 
+    // Góp ý GVHD 30/11 (kiểm lại 03/12) "chuyển trang chưa hiển thị dữ liệu mới": giá trị nhớ trong tab chỉ để HIỆN NGAY
+    // khi mở trang; trang LUÔN hỏi lại máy chủ ngay sau đó và vẽ lại nếu đã khác (vd người khác vừa mời mình vào đội,
+    // Admin vừa duyệt đơn vị). Trước đây nhớ 60 giây – 10 phút nên thay đổi do người khác làm không hiện khi chuyển trang.
+    async function freshValue(key, fetcher, render) {
+        var last = cacheGet(key);
+        if (last !== null) render(last);
+        try {
+            var now = await fetcher();
+            cacheSet(key, now, 30 * 60 * 1000);
+            if (JSON.stringify(now) !== JSON.stringify(last)) render(now);
+        } catch (e) { /* lỗi mạng: giữ giá trị đang hiện */ }
+    }
+
     async function loadMyTeam(me) {
         var box = document.getElementById('nav-user-myteam');
         if (!box) return;
         // Một tài khoản có thể ở nhiều đội (mỗi tựa game một đội) nên chỉ hiện SỐ đội;
         // bấm vào mở trang /team/mine.html liệt kê đủ. Lỗi thì giữ nguyên link, không có số.
-        var key = 'my-team-count:' + (me && me.userId);
-        var count = cacheGet(key);
-        if (count === null) {
-            try {
-                var teams = await Api.get('/api/teams/my-teams');
-                count = Array.isArray(teams) ? teams.length : 0;
-                cacheSet(key, count, 60 * 1000);
-            } catch (e) { return; /* giữ link không có số */ }
-        }
-        box.innerHTML = 'Các đội của tôi <span class="badge badge-soft">' + count + '</span>';
+        await freshValue('my-team-count:' + (me && me.userId),
+            async function () { var teams = await Api.get('/api/teams/my-teams'); return Array.isArray(teams) ? teams.length : 0; },
+            function (count) { box.innerHTML = 'Các đội của tôi <span class="badge badge-soft">' + count + '</span>'; });
     }
 
     // Góp ý 22/11 "chưa có chỗ nào hiển thị rõ đang ở role nào": Ban tổ chức thấy vai trò của mình trong từng đơn vị
-    // (Chủ nhiệm / Điều hành giải / Truyền thông / Trọng tài) ngay trong menu tài khoản. Nhớ 60 giây trong tab.
+    // (Chủ nhiệm / Điều hành giải / Truyền thông / Trọng tài) ngay trong menu tài khoản.
     async function loadMyOrgRoles(me) {
         var box = document.getElementById('nav-user-orgs');
         if (!box) return;
-        var key = 'my-org-roles:' + (me && me.userId);
-        var list = cacheGet(key);
-        if (list === null) {
-            try {
+        await freshValue('my-org-roles:' + (me && me.userId),
+            async function () {
                 var res = await Api.get('/api/organizations/mine');
-                list = (res.data || []).filter(function (o) { return o.memberStatus === 'ACTIVE'; })
+                return (res.data || []).filter(function (o) { return o.memberStatus === 'ACTIVE'; })
                     .map(function (o) { return { id: o.organizationId, name: o.name, role: o.roleLabel }; });
-                cacheSet(key, list, 60 * 1000);
-            } catch (e) { return; }
-        }
-        box.innerHTML = list.length
-            ? list.map(function (o) {
-                return '<a class="nav-user-org" href="/organization/details.html?id=' + Number(o.id) + '" title="Vai trò của bạn trong đơn vị này">' +
-                    '<b>' + Ui.escapeHtml(o.role) + '</b><span>' + Ui.escapeHtml(o.name) + '</span></a>';
-            }).join('')
-            : '<span class="nav-user-org muted">Chưa thuộc đơn vị nào — chưa tạo được giải</span>';
+            },
+            function (list) {
+                box.innerHTML = list.length
+                    ? list.map(function (o) {
+                        return '<a class="nav-user-org" href="/organization/details.html?id=' + Number(o.id) + '" title="Vai trò của bạn trong đơn vị này">' +
+                            '<b>' + Ui.escapeHtml(o.role) + '</b><span>' + Ui.escapeHtml(o.name) + '</span></a>';
+                    }).join('')
+                    : '<span class="nav-user-org muted">Chưa thuộc đơn vị nào — chưa tạo được giải</span>';
+            });
     }
 
     function roleLabel(role) {
@@ -495,15 +499,16 @@
         var main = document.querySelector('main');
         if (!id || !main) return;
         var isOrganizer = false;
+        var orgKey = null, needRecheck = false;
         if (me && me.isAuthenticated && (me.role === 'ORGANIZER' || me.role === 'ADMIN')) {
-            // Nhớ 10 phút trong tab: menu trái của BTC hiện ngay khi chuyển giữa các trang của cùng giải,
-            // không phải chờ ~0,7 s hỏi lại máy chủ (máy chủ vẫn kiểm quyền ở từng thao tác).
-            var orgKey = 'is-organizer:' + me.userId + ':' + id;
+            // Menu trái của BTC hiện ngay theo giá trị nhớ trong tab (không chờ ~0,7 s hỏi máy chủ), rồi hỏi lại máy chủ
+            // ngay sau đó và vẽ lại menu nếu quyền đã đổi (góp ý 03/12: chuyển trang phải thấy dữ liệu mới).
+            orgKey = 'is-organizer:' + me.userId + ':' + id;
             var cached = cacheGet(orgKey);
-            if (cached !== null) isOrganizer = cached;
+            if (cached !== null) { isOrganizer = cached; needRecheck = true; }
             else {
                 try { await Api.get('/api/tournaments/' + id + '/publish-status'); isOrganizer = true; } catch (e) { isOrganizer = false; }
-                cacheSet(orgKey, isOrganizer, 10 * 60 * 1000);
+                cacheSet(orgKey, isOrganizer, 30 * 60 * 1000);
             }
         }
         var path = location.pathname.toLowerCase();
@@ -521,10 +526,23 @@
         var aside = document.createElement('nav');
         aside.className = 'tour-sidenav';
         aside.setAttribute('aria-label', 'Điều hướng trong giải');
-        aside.innerHTML = '<div class="grp"><div class="grp-title">Xem công khai</div>' + TOUR_PUBLIC.map(link).join('') + '</div>' +
-            (isOrganizer ? TOUR_ORGANIZER_GROUPS.map(function (g) {
-                return '<div class="grp"><div class="grp-title">' + Ui.escapeHtml(g[0]) + '</div>' + g[1].map(link).join('') + '</div>';
-            }).join('') : '');
+        function asideHtml(org) {
+            return '<div class="grp"><div class="grp-title">Xem công khai</div>' + TOUR_PUBLIC.map(link).join('') + '</div>' +
+                (org ? TOUR_ORGANIZER_GROUPS.map(function (g) {
+                    return '<div class="grp"><div class="grp-title">' + Ui.escapeHtml(g[0]) + '</div>' + g[1].map(link).join('') + '</div>';
+                }).join('') : '');
+        }
+        aside.innerHTML = asideHtml(isOrganizer);
+        if (needRecheck) {
+            // Lỗi mạng (status 0) thì giữ menu đang hiện; máy chủ trả lời từ chối mới ẩn nhóm điều hành.
+            Api.get('/api/tournaments/' + id + '/publish-status')
+                .then(function () { return true; }, function (e) { return (e && e.status) ? false : null; })
+                .then(function (fresh) {
+                    if (fresh === null) return;
+                    cacheSet(orgKey, fresh, 30 * 60 * 1000);
+                    if (fresh !== isOrganizer) { isOrganizer = fresh; aside.innerHTML = asideHtml(fresh); }
+                });
+        }
         var content = document.createElement('div');
         content.className = 'tour-content';
         var shell = document.createElement('div');

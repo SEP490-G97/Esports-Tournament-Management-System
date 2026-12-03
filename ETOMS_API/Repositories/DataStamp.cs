@@ -34,3 +34,23 @@ public sealed class DataStampInterceptor : SaveChangesInterceptor
         return ValueTask.FromResult(result);
     }
 }
+
+/// <summary>
+/// Tăng <see cref="DataStamp"/> cả với lệnh ghi KHÔNG đi qua SaveChanges: ExecuteUpdate/ExecuteDelete và SQL viết tay
+/// (vd chuyển Chủ nhiệm đơn vị đổi Tournament.OrganizerAccountId, ghim/bỏ ghim tin). Thiếu phần này thì các thay đổi đó
+/// vẫn bị cache cũ che tới khi hết hạn (kiểm lại 03/12).
+/// </summary>
+public sealed class DataStampCommandInterceptor : DbCommandInterceptor
+{
+    public override int NonQueryExecuted(System.Data.Common.DbCommand command, CommandExecutedEventData eventData, int result)
+    {
+        if (result > 0) DataStamp.Bump();
+        return result;
+    }
+
+    public override ValueTask<int> NonQueryExecutedAsync(System.Data.Common.DbCommand command, CommandExecutedEventData eventData, int result, CancellationToken cancellationToken = default)
+    {
+        if (result > 0) DataStamp.Bump();
+        return ValueTask.FromResult(result);
+    }
+}
