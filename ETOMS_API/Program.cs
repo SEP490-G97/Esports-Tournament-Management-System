@@ -199,11 +199,12 @@ builder.Services.AddSingleton(warmPool);
 builder.Services.AddScoped<WarmConnectionLease>();
 var keepOpen = new KeepConnectionOpenInterceptor();
 var dataStamp = new DataStampInterceptor();
+var dataStampCmd = new DataStampCommandInterceptor();
 builder.Services.AddDbContext<EtomsDbContext>((sp, options) => options
     .UseMySQL(sp.GetRequiredService<WarmConnectionLease>().Connection) // context KHÔNG sở hữu kết nối: hết request trả lại nhóm
     .AddInterceptors(keepOpen, sp.GetRequiredService<NotificationEmailInterceptor>(),   // + email cho người bật "Nhận thông báo qua email"
         sp.GetRequiredService<ETOMS_API.Hubs.NotificationPushInterceptor>(),          // + đẩy thông báo mới tới trình duyệt ngay (SignalR)
-        dataStamp));                                                                   // + đổi dữ liệu là bỏ cache cũ (DataStamp)
+        dataStamp, dataStampCmd));                                                     // + đổi dữ liệu (SaveChanges / ExecuteUpdate / SQL tay) là bỏ cache cũ
 builder.Services.AddSingleton<NotificationEmailInterceptor>();
 builder.Services.AddSingleton<ETOMS_API.Hubs.NotificationPushInterceptor>();
 builder.Services.AddSingleton<NotificationMailQueue>();
