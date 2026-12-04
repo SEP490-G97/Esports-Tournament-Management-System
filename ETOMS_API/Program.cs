@@ -7,6 +7,7 @@ using ETOMS_API.Services.Interface;
 using ETOMS_API.Utils;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.IdentityModel.Tokens;
 using MySql.Data.MySqlClient;
 using System.Text;
@@ -117,7 +118,9 @@ var mysqlConnectionString = mysqlConnectionStringBuilder.ConnectionString;
 // Dữ liệu gửi lên sai kiểu/quá lớn (vd số 99999999999 vào ô int) mặc định trả ProblemDetails tiếng
 // Anh, không có "message" -> giao diện chỉ hiện "Lỗi 400". Trả về cùng dạng { message, fieldErrors }
 // như ApiControllerBase, thông báo tiếng Việt, khóa field viết hoa chữ đầu để khớp data-field-error.
-builder.Services.AddControllers().ConfigureApiBehaviorOptions(o =>
+// Token huỷ của action không theo việc người dùng chuyển trang (xem Utils/RunToCompletionCancellationBinder.cs).
+builder.Services.AddControllers(o => o.ModelBinderProviders.Insert(0, new RunToCompletionCancellationBinderProvider()))
+    .ConfigureApiBehaviorOptions(o =>
 {
     o.InvalidModelStateResponseFactory = ctx =>
     {
@@ -201,7 +204,9 @@ var keepOpen = new KeepConnectionOpenInterceptor();
 var dataStamp = new DataStampInterceptor();
 var dataStampCmd = new DataStampCommandInterceptor();
 builder.Services.AddDbContext<EtomsDbContext>((sp, options) => options
-    .UseMySQL(sp.GetRequiredService<WarmConnectionLease>().Connection) // context KHÔNG sở hữu kết nối: hết request trả lại nhóm
+    .UseMySQL(sp.GetRequiredService<WarmConnectionLease>().Connection, my => my   // context KHÔNG sở hữu kết nối: hết request trả lại nhóm
+        .UseQuerySplittingBehavior(QuerySplittingBehavior.SingleQuery))         // 1 câu SQL cho Include nhiều danh sách: DB ở xa, tách câu = thêm lượt đi về
+    .ConfigureWarnings(w => { if (Environment.GetEnvironmentVariable("ETOMS_STRICT_EF") == "1") w.Throw(CoreEventId.FirstWithoutOrderByAndFilterWarning); })
     .AddInterceptors(keepOpen, sp.GetRequiredService<NotificationEmailInterceptor>(),   // + email cho người bật "Nhận thông báo qua email"
         sp.GetRequiredService<ETOMS_API.Hubs.NotificationPushInterceptor>(),          // + đẩy thông báo mới tới trình duyệt ngay (SignalR)
         dataStamp, dataStampCmd));                                                     // + đổi dữ liệu (SaveChanges / ExecuteUpdate / SQL tay) là bỏ cache cũ
@@ -301,6 +306,28 @@ app.Use(async (ctx, next) =>
     catch (Exception ex) when (ctx.RequestAborted.IsCancellationRequested && IsCancellation(ex))
     {
         if (!ctx.Response.HasStarted) ctx.Response.StatusCode = 499;
+    }
+});
+// 04/12 lỗi "Unable to write data to the transport connection ... aborted by the software in your host machine":
+// kết nối giữ sẵn tới database ở xa đã chết ngầm (mạng chập chờn / máy ngủ). Báo cho WarmConnectionPool để các kết nối
+// đang nằm chờ được Ping lại trước khi dùng; request ĐỌC (GET/HEAD, chưa gửi gì về trình duyệt) thì chạy lại MỘT lần trong
+// scope mới — scope mới mượn kết nối khác, người dùng không thấy lỗi. Request ghi không chạy lại (tránh ghi trùng).
+app.Use(async (ctx, next) =>
+{
+    try { await next(); }
+    catch (Exception ex) when (DeadConnection.Is(ex) && !ctx.RequestAborted.IsCancellationRequested)
+    {
+        WarmConnectionPool.MarkNetworkFailure();
+        if (ctx.Response.HasStarted || !(HttpMethods.IsGet(ctx.Request.Method) || HttpMethods.IsHead(ctx.Request.Method))) throw;
+        ctx.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("DeadConnection")
+            .LogWarning("Kết nối database đã chết, chạy lại {Method} {Path}: {Error}", ctx.Request.Method, ctx.Request.Path, ex.GetBaseException().Message);
+        ctx.Response.Clear();
+        ctx.SetEndpoint(null);
+        await using var scope = ctx.RequestServices.GetRequiredService<IServiceScopeFactory>().CreateAsyncScope();
+        var previous = ctx.RequestServices;
+        ctx.RequestServices = scope.ServiceProvider;
+        try { await next(); }
+        finally { ctx.RequestServices = previous; }
     }
 });
 // Góp ý 25/11 (livestream bị gỡ khi người khác đang ở trang, tải lại thì "nhảy ra code chỗ SaveChanges"):
@@ -428,5 +455,8 @@ app.MapControllers();
 
 // Thông báo thời gian thực: chuông cập nhật ngay khi có thông báo mới (Hubs/NotificationHub.cs, layout.js).
 app.MapHub<ETOMS_API.Hubs.NotificationHub>(ETOMS_API.Hubs.NotificationHub.Path);
+
+// Mở sẵn 4 kết nối tới database ở xa ngay khi máy chủ chạy (không chặn khởi động).
+app.Lifetime.ApplicationStarted.Register(() => _ = Task.Run(() => warmPool.PrewarmAsync(4)));
 
 app.Run();

@@ -53,12 +53,12 @@ public class HomeApiController : ApiControllerBase
                 TournamentCount = g.Tournaments.Count(t => t.Status != "DRAFT" && t.Status != "CANCELLED") })
             .ToListAsync();
 
-        var counts = await _db.Database.SqlQuery<HomeCountsRow>($@"
+        var counts = (await _db.Database.SqlQuery<HomeCountsRow>($@"
             SELECT
                 (SELECT COUNT(*) FROM Team WHERE Status = 'ACTIVE') AS Teams,
                 (SELECT COUNT(*) FROM Account WHERE Status = 'ACTIVE') AS Players,
                 (SELECT COUNT(*) FROM Tournament WHERE Status NOT IN ('DRAFT','CANCELLED')) AS Tournaments")
-            .FirstAsync();
+            .ToListAsync()).Single();   // câu SQL luôn trả đúng 1 dòng; ToList thay First để EF khỏi cảnh báo 10103 (First không OrderBy)
 
         var stats = new HomeStatsDto
         {

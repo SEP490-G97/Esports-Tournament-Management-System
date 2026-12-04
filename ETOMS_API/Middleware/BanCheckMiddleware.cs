@@ -13,7 +13,9 @@ namespace ETOMS_API.Middleware
                 // Vừa kiểm tra trong 30 giây gần đây là đang hoạt động → khỏi hỏi lại database (AccountStatusCache).
                 && !cache.TryGetValue(AccountStatusCache.Key(id), out _))
             {
-                var info = await accounts.GetStatusAsync(id, ctx.RequestAborted);
+                // Không gắn token huỷ của request: câu kiểm tra ngắn, chạy cho xong (người dùng chuyển trang đúng lúc này từng làm
+                // Visual Studio dừng ở TaskCanceledException và để lại kết nối hỏng, 04/12).
+                var info = await accounts.GetStatusAsync(id, CancellationToken.None);
 
                 if (info is null)
                 {
