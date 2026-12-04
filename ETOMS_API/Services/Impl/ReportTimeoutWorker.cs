@@ -50,7 +50,7 @@ public sealed class ReportTimeoutWorker : BackgroundService
                 await using var scope = _scopeFactory.CreateAsyncScope();
                 var closed = await scope.ServiceProvider.GetRequiredService<IResultService>()
                     .CloseReportWindowAsync(matchId, nowUtc, ct);
-                if (closed) _logger.LogInformation("Match {MatchId} moved to dispute: report deadline passed.", matchId);
+                if (closed) _logger.LogInformation("Match {MatchId}: report deadline passed — closed (referee result or dispute).", matchId);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {

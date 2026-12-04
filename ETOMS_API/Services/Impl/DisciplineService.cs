@@ -389,6 +389,10 @@ public sealed class DisciplineService : IDisciplineService
             if (open.Count == 0) break;
             foreach (var m in open)
             {
+                // Góp ý 04/12: mỗi trận một giao dịch, khóa dòng trận + kiểm lại trạng thái còn mở (tiến trình hết hạn báo cáo có thể
+                // vừa chốt / mở tranh chấp trận này). Không còn mở thì bỏ qua, vòng sau đọc lại.
+                await using var tx = await _uow.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, ct);
+                if (!await MatchStatusGuard.LockIfStatusAsync(_uow, m.MatchId, OpenMatchStatuses, ct)) continue;
                 var winner = m.TeamAid == teamId ? m.TeamBid!.Value : m.TeamAid!.Value;
                 var wasInProgress = m.Status is "LIVE" or "WAITING_REPORT";   // UC-35 A2
                 if (wasInProgress) inProgress.Add(m.MatchId);
@@ -409,6 +413,7 @@ public sealed class DisciplineService : IDisciplineService
                         $"Đối thủ của đội {opponent.Name} đã bị tước quyền thi đấu; đội bạn được xử thắng trắng trận #{m.MatchId}.",
                         $"/match/detail.html?id={m.MatchId}");
                 await _uow.SaveChangesAsync(ct);
+                await tx.CommitAsync(ct);
                 await _results.AdvanceWinnerAsync(m.MatchId, winner);
                 resolved.Add(m.MatchId);
             }

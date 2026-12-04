@@ -557,13 +557,20 @@ public class MatchOpsService : IMatchOpsService
         if (request.WinnerTeamId != m.TeamAid && request.WinnerTeamId != m.TeamBid)
             return Result.FieldFailure(nameof(request.WinnerTeamId), "Đội thắng không thuộc trận này.");
 
-        m.Status = "WALKOVER";
-        m.ResultSource = "WALKOVER";
-        m.WinnerTeamId = request.WinnerTeamId;
-        _uow.Repository<Match>().Update(m);
-        await LogAsync(m.TournamentId, actorAccountId, "WALKOVER", m.MatchId,
-            $"WinnerTeamId={request.WinnerTeamId}", request.Reason.Trim());
-        await _uow.SaveChangesAsync();
+        // Góp ý 04/12: khóa dòng trận + kiểm trạng thái chưa đổi (tiến trình hết hạn báo cáo có thể đang chốt kết quả cùng lúc).
+        await using (var tx = await _uow.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted))
+        {
+            if (!await MatchStatusGuard.LockIfStatusAsync(_uow, m.MatchId, m.Status))
+                return Result.Failure(MatchStatusGuard.ChangedMessage, StatusCodes.Status409Conflict);
+            m.Status = "WALKOVER";
+            m.ResultSource = "WALKOVER";
+            m.WinnerTeamId = request.WinnerTeamId;
+            _uow.Repository<Match>().Update(m);
+            await LogAsync(m.TournamentId, actorAccountId, "WALKOVER", m.MatchId,
+                $"WinnerTeamId={request.WinnerTeamId}", request.Reason.Trim());
+            await _uow.SaveChangesAsync();
+            await tx.CommitAsync();
+        }
 
         await _resultService.AdvanceWinnerAsync(matchId, request.WinnerTeamId);
         return Result.Success("Đã xử thắng trắng.");
@@ -583,6 +590,9 @@ public class MatchOpsService : IMatchOpsService
 
         // UC-26 "Other Information": đảo kết quả trong MỘT giao dịch — reset dở dang để nhánh ở trạng thái không luật nào mô tả.
         await using var tx = await _uow.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted);
+        // Góp ý 04/12: khóa dòng trận + kiểm trạng thái chưa đổi (xem MatchStatusGuard).
+        if (!await MatchStatusGuard.LockIfStatusAsync(_uow, m.MatchId, m.Status))
+            return Result.Failure(MatchStatusGuard.ChangedMessage, StatusCodes.Status409Conflict);
 
         // A1/A2: gỡ đội đã được đẩy sang trận sau; trận sau đã đá thì cũng hủy để đấu lại.
         var downstream = await _resultService.RevertAdvancementAsync(matchId, apply: true);
@@ -665,6 +675,11 @@ public class MatchOpsService : IMatchOpsService
 
         var winnerTeamId = request.TeamId == m.TeamAid ? m.TeamBid : m.TeamAid;
 
+        // Góp ý 04/12: khóa dòng trận + kiểm trạng thái chưa đổi (xem MatchStatusGuard).
+        await using var tx = await _uow.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted);
+        if (!await MatchStatusGuard.LockIfStatusAsync(_uow, m.MatchId, m.Status))
+            return Result.Failure(MatchStatusGuard.ChangedMessage, StatusCodes.Status409Conflict);
+
         await _uow.Repository<Penalty>().AddAsync(new Penalty
         {
             TournamentId = m.TournamentId,
@@ -686,6 +701,7 @@ public class MatchOpsService : IMatchOpsService
         await LogAsync(m.TournamentId, actorAccountId, "WALKOVER", m.MatchId,
             $"WinnerTeamId={winnerTeamId}; DisqualifiedTeamId={request.TeamId}", request.Reason.Trim());
         await _uow.SaveChangesAsync();
+        await tx.CommitAsync();
 
         if (winnerTeamId.HasValue) await _resultService.AdvanceWinnerAsync(matchId, winnerTeamId.Value);
 

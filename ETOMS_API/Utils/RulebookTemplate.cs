@@ -49,7 +49,7 @@ public static class RulebookTemplate
             "Hết giờ điểm danh mà chỉ một đội có mặt: hệ thống tự xử thắng không thi đấu cho đội có mặt. Hai đội cùng vắng thì Ban tổ chức xếp lại giờ.",
             "Khi cả hai đội đã điểm danh, phòng chờ mở: trọng tài hoặc Ban tổ chức gửi mã phòng, hai đội trao đổi trong khung chat của trận.",
             "Kết thúc trận, <strong>mỗi đội trưởng tự báo cáo tỉ số</strong> kèm minh chứng. Hai bản báo cáo độc lập, đội này không thấy bản của đội kia.",
-            "Hạn báo cáo = giờ thi đấu + 60 phút cho mỗi ván + 60 phút. Trận xong sớm (trọng tài nhập ván quyết định, hoặc một đội đã nộp báo cáo) thì đội còn lại chỉ còn 15 phút. Quá hạn mà thiếu báo cáo, trận chuyển cho Trọng tài phân xử.",
+            "Hạn báo cáo = giờ thi đấu + 60 phút cho mỗi ván + 60 phút. Trận xong sớm (trọng tài nhập ván quyết định, hoặc một đội đã nộp báo cáo) thì đội còn lại chỉ còn 15 phút. Quá hạn: trọng tài đã ghi đủ tỉ số từng ván và báo cáo đã nộp (nếu có) khớp thì hệ thống chốt theo trọng tài, còn lại chuyển cho Trọng tài phân xử. Đội không nộp báo cáo đúng hạn mất quyền khiếu nại trận đó.",
             "Hai bản trùng nhau thì kết quả được xác nhận tự động và đội thắng đi tiếp. Hai bản lệch nhau thì trận chuyển sang <strong>tranh chấp</strong>; trọng tài xem minh chứng và ra phán quyết.");
 
         H2(html, "5. Luật riêng của " + E(g.Title));
