@@ -16,6 +16,18 @@ public static class ReportDeadline
     public static DateTime For(DateTime scheduledAtUtc, int bestOf)
         => scheduledAtUtc + PerGame * Math.Max(1, bestOf) + SubmitGrace;
 
+    // Góp ý 04/12: trận xong (trọng tài nhập ván quyết định, hoặc một đội đã nộp) thì đội còn lại chỉ còn 15 phút.
+    public static readonly TimeSpan AfterFinish = TimeSpan.FromMinutes(15);
+
+    /// <summary>Hạn thực tế: hạn theo lịch, rút ngắn còn "trận xong + 15 phút" khi đã biết trận xong (chỉ rút ngắn, không kéo dài).</summary>
+    public static DateTime? Effective(DateTime? scheduledAtUtc, int bestOf, DateTime? finishedAtUtc)
+    {
+        DateTime? byPlan = scheduledAtUtc is DateTime at ? For(at, bestOf) : null;
+        if (finishedAtUtc is not DateTime f) return byPlan;
+        var byFinish = f + AfterFinish;
+        return byPlan is DateTime p && p < byFinish ? p : byFinish;
+    }
+
     public static bool HasPassed(DateTime? deadlineUtc, DateTime nowUtc)
         => deadlineUtc.HasValue && deadlineUtc.Value <= nowUtc;
 }

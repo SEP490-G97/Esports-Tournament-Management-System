@@ -105,6 +105,9 @@ public class LiveService : ILiveService
         {
             return Result<MatchLiveDto>.Failure("Tỉ số vừa được người khác cập nhật. Vui lòng tải lại trang rồi thử lại.", StatusCodes.Status409Conflict);
         }
+        // Ván quyết định vừa nhập → trận xong: đội chưa nộp báo cáo chỉ còn 15 phút (RES-03, góp ý 04/12).
+        await ReportDeadlineSync.RecomputeAsync(_uow, m);
+        await _uow.SaveChangesAsync();
         return Result<MatchLiveDto>.Success(await BuildAsync(m, actorAccountId), $"Đã lưu tỉ số ván {gameNo}.");
     }
 
@@ -121,6 +124,9 @@ public class LiveService : ILiveService
             return Result<MatchLiveDto>.FieldFailure("GameNo", $"Chỉ xóa được ván cuối cùng (ván {lastNo}) để thứ tự các ván không bị đứt.");
 
         _uow.Repository<MatchGame>().Remove(game);
+        await _uow.SaveChangesAsync();
+        // Xóa ván quyết định (nhập nhầm) → tính lại hạn báo cáo.
+        await ReportDeadlineSync.RecomputeAsync(_uow, match!);
         await _uow.SaveChangesAsync();
         return Result<MatchLiveDto>.Success(await BuildAsync(match!, actorAccountId), $"Đã xóa tỉ số ván {gameNo}.");
     }
