@@ -59,7 +59,7 @@ internal static class ReportDeadlineSync
             {
                 AccountId = t.CaptainAccountId, NotificationType = "MATCH_RESULT",
                 Title = "Trận đã kết thúc — nộp báo cáo kết quả",
-                Body = $"Trận {label} đã kết thúc. Đội {t.Name} cần nộp báo cáo kết quả trước {at} ({(int)ReportDeadline.AfterFinish.TotalMinutes} phút sau khi trận kết thúc). Quá hạn, trận chuyển cho Trọng tài phân xử.",
+                Body = $"Trận {label} đã kết thúc. Đội {t.Name} cần nộp báo cáo kết quả trước {at} ({(int)ReportDeadline.AfterFinish.TotalMinutes} phút sau khi trận kết thúc). Quá hạn, kết quả chốt theo trọng tài (hoặc Trọng tài phân xử) và đội bạn mất quyền khiếu nại trận này.",
                 LinkUrl = "/result/submit.html?matchId=" + match.MatchId,
                 Channel = "IN_APP", IsRead = false, SentAt = DateTime.UtcNow
             });
