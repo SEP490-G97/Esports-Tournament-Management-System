@@ -93,7 +93,7 @@
         });
     }
 
-    async function search(page, pushState) {
+    async function search(page, pushState, quiet) {   // quiet: làm mới ngầm (thời gian thực) — không chớp "Đang tải"
         Ui.clearAlert(flash);
         if (!validate()) {
             el('dir-list').innerHTML = '<div class="card-etoms"><div class="empty"><h3>Bộ lọc chưa hợp lệ</h3><p>Sửa các ô được đánh dấu đỏ rồi bấm "Lọc".</p></div></div>';
@@ -107,7 +107,7 @@
         if (!params.has('page')) params.set('page', '1');
 
         var list = el('dir-list');
-        list.innerHTML = '<div class="card-etoms"><div class="empty is-loading"><h3>Đang tải danh sách giải...</h3></div></div>';
+        if (!quiet) list.innerHTML = '<div class="card-etoms"><div class="empty is-loading"><h3>Đang tải danh sách giải...</h3></div></div>';
         try {
             var res = await Api.get('/api/tournaments?' + params.toString());
             var data = res.data;
@@ -123,6 +123,7 @@
             list.innerHTML = '<div class="row g-4">' + data.items.map(card).join('') + '</div>';
             renderPager(data.page, data.totalPages);
         } catch (err) {
+            if (quiet) return;   // làm mới ngầm lỗi thoáng qua: giữ danh sách đang hiện
             Ui.applyFieldErrors(form, err.fieldErrors);
             list.innerHTML = '';
             el('dir-count').textContent = '';
@@ -159,5 +160,7 @@
         window.addEventListener('popstate', function () { search(readUrl(), false); });
 
         search(page, false);
+        // Thời gian thực (04/12): giải mới công khai / đổi trạng thái / thêm đội đăng ký thì danh sách tự cập nhật.
+        if (window.EtomsLive) EtomsLive.watch(['tournament:*', 'tournamentregistration:*'], function () { return search(readUrl(), false, true); }, { min: 8000 });
     });
 })();

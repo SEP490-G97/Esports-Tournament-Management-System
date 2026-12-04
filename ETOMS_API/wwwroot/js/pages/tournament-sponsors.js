@@ -143,5 +143,6 @@
             } catch (err) { Ui.showAlert(flash, 'danger', err.message || 'Không gỡ được nhà tài trợ.'); }
         });
         await load();
+        if (window.EtomsLive) EtomsLive.watch(null, load, { guard: '#spn-root' });   // Thời gian thực (04/12): dữ liệu đổi ở nơi khác thì tự vẽ lại, không phải tải lại trang.
     });
 })();

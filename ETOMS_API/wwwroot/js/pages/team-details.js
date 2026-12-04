@@ -151,17 +151,23 @@
 
         var me = (await Ui.currentUser()) || { isAuthenticated: false };
 
-        try {
-            var team = await Api.get('/api/teams/' + id);
-            var isCaptain = me.isAuthenticated && me.userId === team.captainAccountId;
-            var isMember = me.isAuthenticated && team.members.some(function (m) { return m.accountId === me.userId; });
-            render(team, isCaptain, isMember);
-        } catch (err) {
-            if (err.status === 404) {
-                root.innerHTML = '<div class="card-etoms"><div class="empty"><h3>Không tìm thấy đội</h3></div></div>';
-            } else {
-                root.innerHTML = '<div class="card-etoms"><div class="empty"><h3>Có lỗi xảy ra</h3><p>' + Ui.escapeHtml(err.message) + '</p></div></div>';
+        // quiet: làm mới ngầm khi dữ liệu đội đổi ở nơi khác (thời gian thực 04/12) — lỗi mạng thoáng qua thì giữ nội dung đang hiện.
+        async function load(quiet) {
+            try {
+                var team = await Api.get('/api/teams/' + id);
+                var isCaptain = me.isAuthenticated && me.userId === team.captainAccountId;
+                var isMember = me.isAuthenticated && team.members.some(function (m) { return m.accountId === me.userId; });
+                render(team, isCaptain, isMember);
+            } catch (err) {
+                if (quiet && err.status !== 404) return;
+                if (err.status === 404) {
+                    root.innerHTML = '<div class="card-etoms"><div class="empty"><h3>Không tìm thấy đội</h3></div></div>';
+                } else {
+                    root.innerHTML = '<div class="card-etoms"><div class="empty"><h3>Có lỗi xảy ra</h3><p>' + Ui.escapeHtml(err.message) + '</p></div></div>';
+                }
             }
         }
+        await load();
+        if (window.EtomsLive) EtomsLive.watch(null, function () { return load(true); });
     });
 })();

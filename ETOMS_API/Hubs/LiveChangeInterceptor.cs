@@ -37,7 +37,14 @@ public sealed class LiveChangeInterceptor : SaveChangesInterceptor, IDbTransacti
         _log = log;
     }
 
+    // Thời gian thực chỉ là phần phụ: lỗi ở đây (vd thực thể lạ) TUYỆT ĐỐI không được làm hỏng thao tác lưu → bắt hết, ghi log.
     private void Collect(DbContext? ctx)
+    {
+        try { CollectCore(ctx); }
+        catch (Exception ex) { _log.LogWarning(ex, "Không gom được chủ đề thay đổi để phát thời gian thực"); }
+    }
+
+    private void CollectCore(DbContext? ctx)
     {
         if (ctx is null) return;
         HashSet<string>? topics = null;
@@ -81,6 +88,12 @@ public sealed class LiveChangeInterceptor : SaveChangesInterceptor, IDbTransacti
     }
 
     private void Push(DbContext? ctx, bool committed = false)
+    {
+        try { PushCore(ctx, committed); }
+        catch (Exception ex) { _log.LogWarning(ex, "Phát tín hiệu dữ liệu thay đổi thất bại"); Drop(ctx); }
+    }
+
+    private void PushCore(DbContext? ctx, bool committed)
     {
         if (ctx is null || !_pending.TryGetValue(ctx, out var topics)) return;
         // Đang trong giao dịch: trang khác đọc lại lúc này vẫn thấy dữ liệu CŨ (chưa commit) → chờ commit rồi mới phát.

@@ -80,14 +80,12 @@
                 var tier = TIER[sponsor.tier] || ['Đối tác', 36];
                 var item = document.createElement('div');
                 item.className = 'd-flex align-items-center gap-2 mb-2';
-                var link = safeExternalUrl(sponsor.websiteUrl);
-                var label = document.createElement(link ? 'a' : 'span');
+                // Bấm tên / logo: hộp chi tiết nhà tài trợ (website + các giải được tài trợ) — Ui.sponsorDetail.
+                item.setAttribute('data-sponsor', sponsor.name);
+                item.title = 'Xem chi tiết nhà tài trợ';
+                var label = document.createElement('a');
+                label.href = '#';
                 label.textContent = sponsor.name + ' · Hạng ' + tier[0];
-                if (link) {
-                    label.href = link;
-                    label.target = '_blank';
-                    label.rel = 'noopener noreferrer';
-                }
                 var logoUrl = safeExternalUrl(sponsor.logoUrl);
                 if (logoUrl) {
                     var image = document.createElement('img');

@@ -86,9 +86,9 @@
         history.replaceState(null, '', location.pathname + (s ? '?' + s : ''));
     }
 
-    async function load() {
+    async function load(quiet) {   // quiet: làm mới ngầm (thời gian thực) — không chớp "Đang tải"
         Ui.clearAlert(el('news-flash'));
-        el('news-list').innerHTML = '<div class="card-etoms"><div class="empty"><h3>Đang tải tin…</h3></div></div>';
+        if (!quiet) el('news-list').innerHTML = '<div class="card-etoms"><div class="empty"><h3>Đang tải tin…</h3></div></div>';
         try {
             var qs = new URLSearchParams({ source: state.source, game: state.game, page: state.page, pageSize: state.pageSize });
             if (state.q) qs.set('q', state.q);
@@ -279,5 +279,6 @@
         });
         syncUrl();
         load();
+        if (window.EtomsLive) EtomsLive.watch(['contentitem:*'], function () { load(true); }, { min: 10000 });   // Thời gian thực (04/12): dữ liệu đổi ở nơi khác thì tự vẽ lại, không phải tải lại trang.
     });
 })();

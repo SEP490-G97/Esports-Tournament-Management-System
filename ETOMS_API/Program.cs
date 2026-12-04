@@ -151,8 +151,9 @@ builder.Services.AddControllers(o => o.ModelBinderProviders.Insert(0, new RunToC
 builder.Services.AddOpenApi();
 
 // SignalR cho thông báo/tỉ số trực tiếp (NOT-01, LIVE). Người nhận = claim "sub" (mã tài khoản) của JWT.
-builder.Services.AddSignalR();
+builder.Services.AddSignalR(o => Microsoft.AspNetCore.SignalR.HubOptionsExtensions.AddFilter<ETOMS_API.Hubs.HubDeadConnectionFilter>(o));
 builder.Services.AddSingleton<Microsoft.AspNetCore.SignalR.IUserIdProvider, ETOMS_API.Hubs.SubClaimUserIdProvider>();
+builder.Services.AddSingleton<ETOMS_API.Hubs.StreamChatStore>();   // bình luận + quà ảo khi xem livestream (chỉ trong bộ nhớ)
 
 // Swagger UI để test API trực tiếp trên trình duyệt: /swagger
 builder.Services.AddEndpointsApiExplorer();

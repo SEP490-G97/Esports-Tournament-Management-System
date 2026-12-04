@@ -6,8 +6,8 @@ namespace ETOMS_API.DTOs.Bracket;
 public class GenerateBracketRequest
 {
     [Required(ErrorMessage = "Vui lòng chọn cách xếp hạt giống.")]
-    // BY_RANKING (thứ tự duyệt đơn) | RANDOM_DRAW (ngẫu nhiên hoàn toàn) | MANUAL
-    // | BY_ELO (theo Elo, đội mạnh gặp nhau muộn) | TIER_DRAW (bốc thăm ngẫu nhiên TRONG từng bậc hạng theo Elo) — góp ý 30/11.
+    // BY_RANKING (thứ tự duyệt đơn) | RANDOM_DRAW (bốc thăm ngẫu nhiên) | MANUAL
+    // — RANDOM_DRAW bốc thăm trong từng bậc Elo (góp ý 30/11, gộp 04/12); BY_ELO, TIER_DRAW vẫn nhận cho tương thích.
     // Hai cách mới lưu xuống BracketNode.SeedingMethod là BY_RANKING / RANDOM_DRAW (CHECK của bảng chỉ có 3 giá trị).
     public string SeedingMethod { get; set; } = "BY_RANKING";
 

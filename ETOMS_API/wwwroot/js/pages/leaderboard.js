@@ -33,11 +33,11 @@
         });
     }
 
-    async function load() {
+    async function load(quiet) {   // quiet: làm mới ngầm (thời gian thực) — không chớp "Đang tải"
         if (!gameSelect.value) return;
         var query = new URLSearchParams({ gameId: gameSelect.value });
         if (seasonSelect.value) query.set('season', seasonSelect.value);
-        body.innerHTML = row('Đang tải…');
+        if (!quiet) body.innerHTML = row('Đang tải…');
         try {
             var response = await Api.get('/api/rankings?' + query.toString());
             render(response.data || []);
@@ -119,5 +119,7 @@
     });
 
     gameSelect.addEventListener('change', onGameChange);
-    seasonSelect.addEventListener('change', load);
+    seasonSelect.addEventListener('change', function () { load(); });
+    // Thời gian thực (04/12): trận vừa được xác nhận kết quả / giải kết thúc thì bảng xếp hạng tự cập nhật.
+    if (window.EtomsLive) EtomsLive.watch(['match:*', 'matchreport:*', 'tournament:*'], function () { load(true); }, { min: 10000 });
 })();

@@ -105,5 +105,6 @@
         el('game-form').addEventListener('submit', save);
         el('list').addEventListener('click', onListClick);
         load();
+        if (window.EtomsLive) EtomsLive.watch(['game:*'], load);   // Thời gian thực (04/12): dữ liệu đổi ở nơi khác thì tự vẽ lại, không phải tải lại trang.
     });
 })();

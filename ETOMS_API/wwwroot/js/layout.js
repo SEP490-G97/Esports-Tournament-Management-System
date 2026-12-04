@@ -106,6 +106,7 @@
                 applyAdminNav();
             }
             if (me.isAuthenticated) {
+                realtimeAuthReady();   // kết nối thời gian thực mở trước khi biết đã đăng nhập → mở lại kèm token
                 renderUserDropdown(slot, me);
                 wireNotificationBell(slot);
                 await loadMyTeam(me);
@@ -333,7 +334,7 @@
         try { await loadScriptOnce(SIGNALR_SRC); } catch (e) { return; }   // không tải được thư viện: dùng hỏi định kỳ
         if (!window.signalR) return;
         var conn = new signalR.HubConnectionBuilder()
-            .withUrl('/hubs/notifications', { accessTokenFactory: function () { return Auth.getAccessToken() ? freshToken() : ''; } })
+            .withUrl('/hubs/notifications', { accessTokenFactory: async function () { var t = Auth.getAccessToken() ? await freshToken() : ''; rt.authed = !!t; return t; } })
             .withAutomaticReconnect([0, 2000, 5000, 10000, 30000])
             .configureLogging(signalR.LogLevel.None)
             .build();
@@ -343,11 +344,25 @@
         });
         conn.onreconnected(function () { fireRealtime('_reconnected'); });
         // Mất hẳn kết nối (máy chủ khởi động lại, mạng rớt lâu): thử lại sau 30 giây.
-        conn.onclose(function () { setTimeout(start, 30 * 1000); });
+        conn.onclose(function () { if (rt.restarting) { rt.restarting = false; start(); } else setTimeout(start, 30 * 1000); });
         async function start() {
-            try { await conn.start(); fireRealtime('_connected'); } catch (e) { setTimeout(start, 30 * 1000); }
+            try {
+                await conn.start();
+                // Đăng nhập xác nhận xong trong lúc đang kết nối (token rỗng): mở lại ngay kèm token.
+                if (rt.wantAuth && !rt.authed && Auth.getAccessToken()) { rt.restarting = true; conn.stop(); return; }
+                fireRealtime('_connected');
+            } catch (e) { setTimeout(start, 30 * 1000); }
         }
         start();
+    }
+
+    // Trang mở kết nối ngay khi tải (khách cũng nhận "changed"), lúc đó có thể chưa có token (phiên theo tab đang làm mới).
+    // Biết chắc đã đăng nhập mà kết nối đang là "khách" thì mở lại kèm token — để nhận "notify" và bình luận livestream.
+    function realtimeAuthReady() {
+        rt.wantAuth = true;
+        var c = rt.conn;
+        if (!c || rt.authed || !Auth.getAccessToken()) return;
+        if (c.state === 'Connected') { rt.restarting = true; c.stop(); }
     }
 
     // ---------- Dữ liệu tự cập nhật, không phải tải lại trang (góp ý 04/12) ----------
@@ -360,7 +375,30 @@
     window.EtomsLive = {
         // topics: null = theo mã trên địa chỉ trang; hoặc mảng như ['match:*'] (mọi trận) / ['match:12', 'tournament:3'].
         // opts.whileTyping: vẫn gọi khi người dùng đang gõ (vd phòng chờ chỉ thêm tin nhắn, không đụng ô đang gõ).
-        watch: function (topics, refresh, opts) { liveWatchers.push({ topics: topics, refresh: refresh, whileTyping: !!(opts && opts.whileTyping) }); }
+        // opts.guard: phần tử / bộ chọn chứa form — có ô đã sửa dở thì KHÔNG vẽ lại, chỉ hiện nút "Có dữ liệu mới".
+        // opts.min: khoảng tối thiểu giữa 2 lần gọi (ms); mặc định 4 giây nếu nghe theo loại ('x:*'), còn lại gọi ngay.
+        watch: function (topics, refresh, opts) {
+            liveWatchers.push({ topics: topics, refresh: refresh, whileTyping: !!(opts && opts.whileTyping), min: opts && opts.min != null ? opts.min : null, guard: opts && opts.guard });
+        },
+        // Dùng chung kết nối cho tính năng khác (bình luận livestream): nghe sự kiện, gọi hàm của hub,
+        // và chạy lại việc cần làm mỗi lần (kết nối lại) — vd vào lại nhóm "stream:{id}".
+        on: function (event, fn) { onRealtime(event, fn); },
+        onConnected: function (fn) {
+            onRealtime('_connected', fn); onRealtime('_reconnected', fn);
+            if (rt.conn && rt.conn.state === 'Connected') { try { fn(); } catch (e) { } }
+        },
+        invoke: function () {
+            var args = Array.prototype.slice.call(arguments);
+            startRealtime();
+            return new Promise(function (resolve, reject) {
+                var waited = 0;
+                (function attempt() {
+                    if (rt.conn && rt.conn.state === 'Connected') { rt.conn.invoke.apply(rt.conn, args).then(resolve, reject); return; }
+                    if ((waited += 250) > 15000) { reject(new Error('Mất kết nối tới máy chủ. Vui lòng thử lại.')); return; }
+                    setTimeout(attempt, 250);
+                })();
+            });
+        }
     };
     function pageTopics() {
         var q = new URLSearchParams(location.search), p = location.pathname.toLowerCase(), t = [];
@@ -376,8 +414,29 @@
             else if (p === '/profile/public.html') add('account', id);
         }
         add('tournament', tournamentIdOfPage());
+        // Trang danh sách (không có mã trên địa chỉ): nghe theo LOẠI dữ liệu đang hiển thị (góp ý 04/12: mọi trang đều tự cập nhật).
+        if (!t.length && LIST_TOPICS[p]) t = LIST_TOPICS[p].slice();
         return t;
     }
+    var HOME_TOPICS = ['tournament:*', 'livestream:*', 'contentitem:*', 'tournamentsponsor:*', 'systembanner:*', 'systemannouncement:*', 'team:*', 'game:*'];
+    var LIST_TOPICS = {
+        '/': HOME_TOPICS, '/index.html': HOME_TOPICS,
+        '/tournament/index.html': ['tournament:*', 'tournamentregistration:*'],
+        '/team/index.html': ['team:*', 'teammember:*'],
+        '/news/index.html': ['contentitem:*'],
+        '/organization/index.html': ['organization:*', 'organizationmember:*'],
+        '/result/disputes.html': ['dispute:*'],
+        '/result/history.html': ['matchreport:*', 'match:*', 'dispute:*'],
+        '/registration/organizer.html': ['tournament:*', 'tournamentregistration:*'],
+        '/admin/index.html': ['account:*', 'organization:*', 'tournament:*', 'contentitem:*'],
+        '/admin/user.html': ['account:*'],
+        '/admin/news.html': ['contentitem:*'],
+        '/admin/games.html': ['game:*'],
+        '/admin/game-rules.html': ['game:*', 'gameruleset:*', 'gamemap:*', 'gameposition:*'],
+        '/admin/ads.html': ['systembanner:*', 'systemannouncement:*', 'promotionlink:*'],
+        '/admin/stats.html': ['tournament:*', 'account:*', 'team:*', 'match:*'],
+        '/profile/index.html': ['account:*', 'teammember:*']
+    };
     function topicHit(want, got) {
         return want.some(function (w) { return got.indexOf(w) >= 0; });
     }
@@ -396,6 +455,27 @@
         document.body.appendChild(bar);
     }
     var liveQueue = [], liveTimer = null, livePendingHidden = false;
+    // Ô nhập trong vùng này đã bị sửa so với lúc vẽ (so với defaultValue) — vẽ lại sẽ mất chữ đang nhập.
+    function formDirtyIn(root) {
+        root = typeof root === 'string' ? document.querySelector(root) : root;
+        if (!root) return false;
+        return Array.prototype.some.call(root.querySelectorAll('input, textarea, select'), function (el) {
+            if (el.type === 'checkbox' || el.type === 'radio') return el.checked !== el.defaultChecked;
+            if (el.tagName === 'SELECT') { var d = 0; for (var i = 0; i < el.options.length; i++) if (el.options[i].defaultSelected) { d = i; break; } return !el.multiple && el.options.length > 0 && el.selectedIndex !== d; }
+            if (el.type === 'file') return !!(el.files && el.files.length);
+            if (el.type === 'hidden' || el.type === 'button' || el.type === 'submit') return false;
+            return el.value !== el.defaultValue;
+        });
+    }
+    function runWatcher(w, got) {
+        if (w.guard && formDirtyIn(w.guard)) { showUpdateBar(); return; }   // đang nhập dở form trong trang: để người dùng tự bấm cập nhật
+        if (!w.whileTyping && (focusEditing() || !!document.querySelector('.modal.show'))) {
+            liveQueue = got.concat(liveQueue); clearTimeout(liveTimer); liveTimer = setTimeout(flushLive, 1500); return;
+        }
+        w.last = Date.now();
+        if (Api.clearCache) Api.clearCache();
+        try { var r = w.refresh(got); if (r && r.catch) r.catch(function () { }); } catch (e) { }
+    }
     function onChanged(msg) {
         var got = (msg && msg.topics) || [];
         if (!got.length) return;
@@ -415,8 +495,16 @@
             if (!want.length || !topicHit(want, got)) return;
             handled = true;
             if (typing && !w.whileTyping) { deferred = true; return; }
-            if (Api.clearCache) Api.clearCache();
-            try { w.refresh(got); } catch (e) { }
+            // Trang nghe theo loại (vd mọi giải 'tournament:*') nhận tín hiệu rất thường xuyên: gọi lại tối đa 1 lần / 4 giây,
+            // lần dồn sau chạy trễ một nhịp — dữ liệu cuối cùng vẫn mới, nhưng không gọi API dồn dập.
+            var gap = w.min != null ? w.min : (want.some(function (x) { return /:\*$/.test(x); }) ? 4000 : 0);
+            var wait = gap - (Date.now() - (w.last || 0));
+            if (wait > 0) {
+                w.pendingGot = (w.pendingGot || []).concat(got);
+                if (!w.timer) w.timer = setTimeout(function () { w.timer = null; var g = w.pendingGot || []; w.pendingGot = null; runWatcher(w, g); }, wait);
+                return;
+            }
+            runWatcher(w, got);
         });
         if (deferred) {
             liveQueue = got.concat(liveQueue);
@@ -432,10 +520,26 @@
         var lastAuto = 0;
         try { lastAuto = Number(sessionStorage.getItem("etoms-live-reload:" + location.pathname + location.search)) || 0; } catch (e) { }
         if (Date.now() - lastAuto < 15000) { showUpdateBar(); return; }
-        try { sessionStorage.setItem("etoms-live-reload:" + location.pathname + location.search, String(Date.now())); } catch (e) { }
+        try {
+            sessionStorage.setItem("etoms-live-reload:" + location.pathname + location.search, String(Date.now()));
+            sessionStorage.setItem("etoms-live-scroll", JSON.stringify({ u: location.pathname + location.search, y: window.scrollY }));
+        } catch (e) { }
         location.reload();
     }
+    // Sau khi trang tự tải lại để lấy dữ liệu mới: đưa về đúng chỗ người dùng đang đọc (nội dung vẽ bằng JS nên thử vài nhịp).
+    function restoreLiveScroll() {
+        var s = null;
+        try { s = JSON.parse(sessionStorage.getItem("etoms-live-scroll") || "null"); sessionStorage.removeItem("etoms-live-scroll"); } catch (e) { }
+        if (!s || s.u !== location.pathname + location.search || !(s.y > 0)) return;
+        var moved = false;
+        window.addEventListener("wheel", function () { moved = true; }, { once: true, passive: true });
+        window.addEventListener("touchstart", function () { moved = true; }, { once: true, passive: true });
+        [200, 600, 1200, 2000, 3000].forEach(function (ms) {
+            setTimeout(function () { if (!moved && Math.abs(window.scrollY - s.y) > 4) window.scrollTo(0, s.y); }, ms);
+        });
+    }
     function initLiveUpdates() {
+        restoreLiveScroll();
         document.addEventListener('input', function (e) { if (e.target && e.target.closest && e.target.closest('form')) formDirty = true; }, true);
         document.addEventListener('submit', function () { formDirty = false; }, true);
         document.addEventListener('visibilitychange', function () {

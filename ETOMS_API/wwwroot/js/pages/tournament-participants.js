@@ -66,9 +66,17 @@
             root.innerHTML = '<div class="card-etoms"><div class="empty"><h3>Thiếu mã giải</h3><p>Hãy mở giải từ <a href="/tournament/index.html">danh sách giải</a>.</p></div></div>';
             return;
         }
-        try {
-            render((await Api.get('/api/tournaments/' + id + '/participants')).data);
-        } catch (err) {
+        // quiet: làm mới ngầm khi có đơn mới / đơn được duyệt (thời gian thực 04/12) — lỗi thoáng qua thì giữ nội dung.
+        async function load(quiet) {
+            try {
+                render((await Api.get('/api/tournaments/' + id + '/participants')).data);
+            } catch (err) {
+                if (!quiet) showError(err);
+            }
+        }
+        await load();
+        if (window.EtomsLive) EtomsLive.watch(null, function () { return load(true); });
+        function showError(err) {
             root.innerHTML = '<div class="card-etoms"><div class="empty"><h3>' +
                 (err.status === 404 ? 'Không tìm thấy giải đấu' : 'Không tải được danh sách đội') + '</h3><p>' +
                 esc(err.message || '') + '</p><a class="btn btn-primary mt-3" href="/tournament/index.html">Về danh sách giải</a></div></div>';

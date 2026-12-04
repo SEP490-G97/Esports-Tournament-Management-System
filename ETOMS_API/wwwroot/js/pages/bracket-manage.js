@@ -52,27 +52,6 @@
         });
     }
 
-    // Góp ý GVHD 30/11: chia cặp theo Elo / bậc hạng. Bảng Elo + bậc của các đội và tỉ lệ các bậc gặp nhau ở vòng đầu.
-    var TIER_CLASS = ['badge-gold', 'badge-active', 'badge-soft', 'badge-soft'];
-    function eloTableHtml(teams) {
-        if (!teams || !teams.length) return '';
-        var rows = teams.slice().sort(function (a, b) { return (b.elo - a.elo) || (a.seedRank - b.seedRank); });
-        var counts = [0, 0, 0, 0];
-        rows.forEach(function (t) { counts[t.tier || 0]++; });
-        var names = ['Kim cương', 'Bạch kim', 'Vàng', 'Bạc'];
-        var summary = names.map(function (n, i) { return counts[i] ? n + ': ' + counts[i] : ''; }).filter(Boolean).join(' · ');
-        return '<details class="seed-elo mb-3"><summary>Elo và bậc hạng của ' + rows.length + ' đội (' + Ui.escapeHtml(summary) + ')</summary>' +
-            '<div class="hint mt-2 mb-2">Elo tính từ các trận đã có kết quả của cùng tựa game (khởi điểm 1000). ' +
-            '<b>Bốc thăm theo bậc</b>: ngẫu nhiên trong từng bậc, bậc cao làm hạt giống trên — vòng đầu <b>Kim cương gặp Bạc</b>, <b>Bạch kim gặp Vàng</b>; ' +
-            'hai đội Kim cương chỉ có thể gặp nhau từ bán kết. Vòng bảng: mỗi bảng có đội của mọi bậc.</div>' +
-            '<div class="table-wrap"><table class="data-table"><thead><tr><th>#</th><th>Đội</th><th class="text-end">Elo</th><th class="text-end">Trận đã tính</th><th>Bậc</th></tr></thead><tbody>' +
-            rows.map(function (t, i) {
-                return '<tr><td>' + (i + 1) + '</td><td>' + Ui.escapeHtml(t.name) + (t.tag ? ' <span class="hint">[' + Ui.escapeHtml(t.tag) + ']</span>' : '') + '</td>' +
-                    '<td class="text-end"><b>' + Number(t.elo) + '</b></td><td class="text-end">' + Number(t.matchesPlayed || 0) + '</td>' +
-                    '<td><span class="badge ' + TIER_CLASS[t.tier || 0] + '">' + Ui.escapeHtml(t.tierLabel || names[t.tier || 0]) + '</span></td></tr>';
-            }).join('') + '</tbody></table></div></details>';
-    }
-
     function generateFormHtml(tree, teams) {
         var manualRows = teams.map(function (t, i) { return manualRowHtml(t, i); }).join('');
         // Còn nhận đăng ký thì chưa sinh nhánh (UC-20: đóng đăng ký rồi mới sinh) — máy chủ cũng chặn.
@@ -93,13 +72,10 @@
             '<form id="generate-form" style="margin-top:14px">' +
             '<div class="field"><label>Cách xếp hạt giống</label>' +
             '<select name="seedingMethod" class="select" id="seedingMethod">' +
-            '<option value="TIER_DRAW">Bốc thăm theo bậc hạng (ngẫu nhiên trong từng bậc Elo)</option>' +
-            '<option value="BY_ELO">Theo Elo (đội mạnh gặp nhau muộn)</option>' +
-            '<option value="RANDOM_DRAW">Bốc thăm ngẫu nhiên hoàn toàn</option>' +
+            '<option value="RANDOM_DRAW">Bốc thăm ngẫu nhiên</option>' +
             '<option value="BY_RANKING">Theo thứ tự duyệt đơn</option>' +
             '<option value="MANUAL">Thủ công (sắp xếp tay)</option>' +
             '</select></div>' +
-            eloTableHtml(teams) +
             '<div id="manualBox" style="display:none">' +
             '<div class="hint mb-2">Dùng nút ▲▼ để sắp xếp thứ tự hạt giống (1 = hạt giống cao nhất).</div>' +
             '<div id="manualList" class="d-grid gap-2 mb-3">' + manualRows + '</div></div>' +
@@ -301,5 +277,6 @@
         var me = await Ui.requireAuth();
         if (!me) return;
         await load();
+        if (window.EtomsLive) EtomsLive.watch(null, load, { guard: '#manage-root' });   // Thời gian thực (04/12): dữ liệu đổi ở nơi khác thì tự vẽ lại, không phải tải lại trang.
     });
 })();

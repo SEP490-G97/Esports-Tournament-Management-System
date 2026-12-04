@@ -31,8 +31,12 @@
                     '<span class="text-truncate">' + esc(s.title || s.platformLabel) + '</span>' + LivePlayer.streamBadge(s) + '</button>';
             }).join('') + '</div>'
             : '';
-        box.innerHTML = '<section class="card-etoms"><div class="body"><div class="section-title mt-0">Livestream trận đấu</div>' +
-            tabs + LivePlayer.playerHtml(main) + '</div></section>';
+        box.innerHTML = '<section class="card-etoms live-stage" id="match-live-stage"><div class="body"><div class="section-title mt-0">Livestream trận đấu</div>' +
+            tabs + LivePlayer.playerHtml(main) + '<div class="match-stream-chat mt-3" id="match-stream-chat"></div></div></section>';
+        // Bình luận + quà ảo cho kênh đang xem (04/12, js/stream-chat.js).
+        if (window.StreamChat) StreamChat.mount(document.getElementById('match-stream-chat'), main.livestreamId, {
+            stage: function () { return document.getElementById('match-live-stage'); }
+        });
     }
 
     function renderScore(d) {

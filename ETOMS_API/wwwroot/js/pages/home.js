@@ -281,17 +281,18 @@
             '<div class="ad-sub">Đồng hành cùng ' + esc(main.tournamentName) + '.</div>' +
             '<div class="btn-row mt-3 mb-0">' +
             (mainSite ? '<a class="btn btn-primary btn-sm" href="' + esc(mainSite) + '" target="_blank" rel="noopener noreferrer sponsored">Website nhà tài trợ ↗</a>' : '') +
+            '<button type="button" class="btn btn-ghost btn-sm sponsor-ghost" data-sponsor="' + esc(main.name) + '">Xem chi tiết</button>' +
             '<a class="btn btn-ghost btn-sm sponsor-ghost" href="/bracket/view.html?id=' + Number(main.tournamentId) + '">Xem giải</a></div></div>' +
-            logo(main, 'sponsor-logo-lg') + '</div></div>';
+            '<span data-sponsor="' + esc(main.name) + '" title="Xem chi tiết nhà tài trợ">' + logo(main, 'sponsor-logo-lg') + '</span></div></div>';
+        // Ô nhỏ: bấm mở hộp chi tiết nhà tài trợ (website + các giải được tài trợ).
         list.slice(1).forEach(function (s) {
-            var site = Ui.safeUrl(s.websiteUrl);
-            var href = site || '/bracket/view.html?id=' + Number(s.tournamentId);
-            html += '<div class="col-6 col-lg-3"><a class="ad-slot sponsor-card h-100" href="' + esc(href) + '"' +
-                (site ? ' target="_blank" rel="noopener noreferrer sponsored"' : '') + '>' +
+            html += '<div class="col-6 col-lg-3"><a class="ad-slot sponsor-card h-100" href="/bracket/view.html?id=' + Number(s.tournamentId) +
+                '" data-sponsor="' + esc(s.name) + '" title="Xem chi tiết nhà tài trợ">' +
                 logo(s, 'sponsor-logo') +
                 '<span class="sponsor-name">' + esc(s.name) + '</span>' +
                 '<span class="badge badge-gold">Hạng ' + esc(s.tierLabel) + '</span>' +
-                '<span class="sponsor-tour">' + esc(s.tournamentName) + '</span></a></div>';
+                '<span class="sponsor-tour">' + esc(s.tournamentName) + '</span>' +
+                '<span class="sponsor-more">Xem chi tiết →</span></a></div>';
         });
         row.innerHTML = html;
         band.hidden = false;
@@ -342,6 +343,27 @@
         } catch (e) { renderNews([]); }
     }
 
+    // Làm mới ngầm (thời gian thực 04/12): giải mới, livestream bắt đầu phát, nhà tài trợ, tin tức... đổi ở nơi khác
+    // thì trang chủ tự cập nhật — số liệu đổi thẳng (không chạy lại hiệu ứng đếm), lỗi thoáng qua thì giữ nội dung.
+    async function refreshSummary() {
+        var summary;
+        try { summary = await Api.get('/api/home/summary'); } catch (e) { return; }
+        renderTicker(summary.events);
+        [['stat-tournaments', summary.stats.tournaments], ['stat-teams', summary.stats.teams],
+            ['stat-players', summary.stats.players], ['stat-games', summary.stats.games]].forEach(function (s) {
+            var el = document.getElementById(s[0]);
+            if (!el) return;
+            el.setAttribute('data-count', String(s[1] || 0));
+            el.textContent = (s[1] || 0).toLocaleString('vi-VN');
+        });
+        renderFeatured(summary.featured);
+        renderTeams(summary.teams);
+        renderGames(summary.games);
+        renderSponsors(summary.sponsors);
+        renderLive(summary.liveNow);
+        loadNews();
+    }
+
     document.addEventListener('DOMContentLoaded', async function () {
         wireHeroCarousel();
         loadHeroBanners();   // không chờ: banner chậm cũng không giữ trang chủ
@@ -367,5 +389,6 @@
         }
         wireReveal();
         animateCounters();
+        if (window.EtomsLive) EtomsLive.watch(null, refreshSummary, { min: 8000 });   // chủ đề theo trang: layout.js LIST_TOPICS['/']
     });
 })();
