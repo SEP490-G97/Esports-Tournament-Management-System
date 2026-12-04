@@ -20,6 +20,8 @@ namespace ETOMS_API.Hubs;
 public sealed class StreamChatStore
 {
     public const int MaxBody = 200;
+    public static readonly TimeSpan ChatGap = TimeSpan.FromSeconds(2);   // mỗi người 1 bình luận / 2 giây
+    public static readonly TimeSpan GiftGap = TimeSpan.FromSeconds(3);   // 1 quà / 3 giây
     private const int Keep = 80;
 
     public sealed record Gift(string Code, string Label, string Icon);
@@ -147,7 +149,8 @@ public sealed class HubDeadConnectionFilter : IHubFilter
         catch (Exception ex) when (ex is not HubException && DeadConnection.Is(ex))
         {
             WarmConnectionPool.MarkNetworkFailure();
-            throw new HubException("Mất kết nối tạm thời tới máy chủ dữ liệu, vui lòng thử lại.");
+            // Trả câu báo thay vì ném lỗi (ném lỗi làm debugger dừng, máy chủ đứng, trình duyệt báo hết thời gian chờ).
+            return new { ok = false, message = "Mất kết nối tạm thời tới máy chủ dữ liệu, vui lòng thử lại." };
         }
     }
 }

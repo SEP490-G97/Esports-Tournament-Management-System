@@ -28,8 +28,14 @@ public sealed class NotificationHub : Hub
     }
 
     // ---------- Bình luận + tặng quà khi xem livestream (Hubs/StreamChat.cs) ----------
+    // Các trường hợp từ chối BÌNH THƯỜNG (gửi nhanh quá, chưa đăng nhập, kênh chưa phát...) trả về { ok = false, message }
+    // chứ KHÔNG ném HubException: ném lỗi làm Visual Studio dừng ở dòng đó khi chạy debug, máy chủ "đứng" quá 30 giây
+    // và trình duyệt báo "Server timeout elapsed..." (lỗi 04/12). Trình duyệt chỉ cần hiện câu báo.
     private static string Room(int livestreamId) => "stream:" + livestreamId;
     private int? Me => int.TryParse(Context.User?.FindFirst("sub")?.Value, out var id) ? id : null;
+
+    private static object Fail(string message) => new { ok = false, message };
+    private static readonly object Done = new { ok = true };
 
     private static object Dto(StreamChatStore.Message m) => new
     {
@@ -40,12 +46,13 @@ public sealed class NotificationHub : Hub
     /// <summary>Vào khung bình luận của một livestream: nhận tin gần đây + danh sách quà; từ giờ nhận tin mới ngay.</summary>
     public async Task<object> JoinStream(int livestreamId)
     {
-        var s = await StreamChatLookup.StreamAsync(_chat, _db, livestreamId, fresh: true) ?? throw new HubException("Livestream không còn tồn tại.");
-        if (s.TournamentStatus == "DRAFT" && Me != s.OrganizerAccountId) throw new HubException("Livestream không còn tồn tại.");
+        var s = await StreamChatLookup.StreamAsync(_chat, _db, livestreamId, fresh: true);
+        if (s is null || (s.TournamentStatus == "DRAFT" && Me != s.OrganizerAccountId)) return Fail("Livestream không còn tồn tại.");
         await Groups.AddToGroupAsync(Context.ConnectionId, Room(livestreamId));
         var viewer = Me is int id ? await StreamChatLookup.ViewerAsync(_chat, _db, id) : null;
         return new
         {
+            ok = true,
             messages = _chat.Recent(livestreamId).Select(Dto),
             gifts = StreamChatStore.Gifts.Select(g => new { code = g.Code, label = g.Label, icon = g.Icon }),
             giftCount = _chat.GiftCount(livestreamId),
@@ -53,54 +60,65 @@ public sealed class NotificationHub : Hub
             canSend = viewer is { Status: "ACTIVE" },
             canModerate = viewer is not null && (viewer.Role == "ADMIN" || viewer.AccountId == s.OrganizerAccountId),
             maxLength = StreamChatStore.MaxBody,
+            chatGapMs = (int)StreamChatStore.ChatGap.TotalMilliseconds,
+            giftGapMs = (int)StreamChatStore.GiftGap.TotalMilliseconds,
         };
     }
 
     public Task LeaveStream(int livestreamId) => Groups.RemoveFromGroupAsync(Context.ConnectionId, Room(livestreamId));
 
-    private async Task<(StreamChatStore.StreamInfo S, StreamChatStore.Viewer V)> SenderAsync(int livestreamId)
+    /// <summary>Người gửi hợp lệ, hoặc câu báo vì sao không gửi được.</summary>
+    private async Task<(StreamChatStore.Viewer? V, string? Error)> SenderAsync(int livestreamId)
     {
-        if (Me is not int id) throw new HubException("Vui lòng đăng nhập để bình luận hoặc tặng quà.");
+        if (Me is not int id) return (null, "Vui lòng đăng nhập để bình luận hoặc tặng quà.");
         var v = await StreamChatLookup.ViewerAsync(_chat, _db, id);
-        if (v is null || v.Status != "ACTIVE") throw new HubException("Tài khoản của bạn hiện không được phép bình luận.");
-        var s = await StreamChatLookup.StreamAsync(_chat, _db, livestreamId) ?? throw new HubException("Livestream không còn tồn tại.");
+        if (v is null || v.Status != "ACTIVE") return (null, "Tài khoản của bạn hiện không được phép bình luận.");
+        var s = await StreamChatLookup.StreamAsync(_chat, _db, livestreamId);
+        if (s is null) return (null, "Livestream không còn tồn tại.");
         if (s.StreamStatus != "LIVE" || s.TournamentStatus == "CANCELLED")
-            throw new HubException("Livestream chưa phát hoặc đã kết thúc — khung bình luận đang đóng.");
-        return (s, v);
+            return (null, "Livestream chưa phát hoặc đã kết thúc — khung bình luận đang đóng.");
+        return (v, null);
     }
 
-    public async Task SendStreamChat(int livestreamId, string body)
+    public async Task<object> SendStreamChat(int livestreamId, string body)
     {
         var text = StreamChatStore.Clean(body);
-        if (text.Length == 0) throw new HubException("Vui lòng nhập nội dung bình luận.");
-        var (_, v) = await SenderAsync(livestreamId);
-        if (!_chat.TryThrottle(v.AccountId, "chat", TimeSpan.FromSeconds(2))) throw new HubException("Bạn bình luận nhanh quá, chờ một chút nhé.");
+        if (text.Length == 0) return Fail("Vui lòng nhập nội dung bình luận.");
+        var (v, error) = await SenderAsync(livestreamId);
+        if (v is null) return Fail(error!);
+        if (!_chat.TryThrottle(v.AccountId, "chat", StreamChatStore.ChatGap)) return Fail("Bạn bình luận nhanh quá, chờ một chút nhé.");
         var m = new StreamChatStore.Message(_chat.NextId(), livestreamId, "chat", v.AccountId, v.Name, v.AvatarUrl, text, null, null, null, DateTime.UtcNow);
         _chat.Add(m);
         await Clients.Group(Room(livestreamId)).SendAsync("streamChat", Dto(m));
+        return Done;
     }
 
-    public async Task SendStreamGift(int livestreamId, string giftCode)
+    public async Task<object> SendStreamGift(int livestreamId, string giftCode)
     {
-        var gift = StreamChatStore.Gifts.FirstOrDefault(g => g.Code == giftCode) ?? throw new HubException("Quà không hợp lệ.");
-        var (_, v) = await SenderAsync(livestreamId);
-        if (!_chat.TryThrottle(v.AccountId, "gift", TimeSpan.FromSeconds(3))) throw new HubException("Bạn tặng quà nhanh quá, chờ vài giây nhé.");
+        var gift = StreamChatStore.Gifts.FirstOrDefault(g => g.Code == giftCode);
+        if (gift is null) return Fail("Quà không hợp lệ.");
+        var (v, error) = await SenderAsync(livestreamId);
+        if (v is null) return Fail(error!);
+        if (!_chat.TryThrottle(v.AccountId, "gift", StreamChatStore.GiftGap)) return Fail("Bạn tặng quà nhanh quá, chờ vài giây nhé.");
         var m = new StreamChatStore.Message(_chat.NextId(), livestreamId, "gift", v.AccountId, v.Name, v.AvatarUrl,
             "đã tặng " + gift.Label, gift.Code, gift.Icon, gift.Label, DateTime.UtcNow);
         _chat.Add(m);
         await Clients.Group(Room(livestreamId)).SendAsync("streamChat", Dto(m));
+        return Done;
     }
 
     /// <summary>Ban tổ chức của giải / Quản trị viên gỡ bình luận không phù hợp.</summary>
-    public async Task DeleteStreamChat(int livestreamId, long messageId)
+    public async Task<object> DeleteStreamChat(int livestreamId, long messageId)
     {
-        if (Me is not int id) throw new HubException("Vui lòng đăng nhập.");
+        if (Me is not int id) return Fail("Vui lòng đăng nhập.");
         var v = await StreamChatLookup.ViewerAsync(_chat, _db, id);
-        var s = await StreamChatLookup.StreamAsync(_chat, _db, livestreamId) ?? throw new HubException("Livestream không còn tồn tại.");
+        var s = await StreamChatLookup.StreamAsync(_chat, _db, livestreamId);
+        if (s is null) return Fail("Livestream không còn tồn tại.");
         if (v is null || !(v.Role == "ADMIN" || v.AccountId == s.OrganizerAccountId))
-            throw new HubException("Chỉ Ban tổ chức của giải hoặc Quản trị viên mới gỡ được bình luận.");
+            return Fail("Chỉ Ban tổ chức của giải hoặc Quản trị viên mới gỡ được bình luận.");
         if (_chat.Remove(livestreamId, messageId) is not null)
             await Clients.Group(Room(livestreamId)).SendAsync("streamChatRemoved", new { id = messageId });
+        return Done;
     }
 }
 
