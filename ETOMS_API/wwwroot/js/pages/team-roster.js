@@ -122,6 +122,8 @@
             }
             Ui.showAlert(flash, 'success', res.message);
             await load();
+        // Thời gian thực (04/12): người khác đổi dữ liệu liên quan thì danh sách tự cập nhật, không phải tải lại trang.
+        if (window.EtomsLive) EtomsLive.watch(null, function () { load(); });
         } catch (err) {
             Ui.showAlert(flash, 'danger', err.message);
         }

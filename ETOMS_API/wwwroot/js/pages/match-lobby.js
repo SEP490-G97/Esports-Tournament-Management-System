@@ -119,6 +119,9 @@ window.MatchLobby = (function () {
         } catch (err) { Ui.showAlert(document.getElementById('flash'), 'danger', err.message || 'Không gửi được báo cáo.'); }
     }
 
+    // Thời gian thực (04/12): có tin nhắn mới là lấy ngay, không chờ lượt hỏi định kỳ. Không đụng ô đang gõ nên chạy cả khi đang gõ.
+    if (window.EtomsLive) EtomsLive.watch(null, function () { if (box && document.body.contains(box)) refresh(); }, { whileTyping: true });
+
     function stop() { clearTimeout(timer); timer = null; }
 
     function loop() {

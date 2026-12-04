@@ -59,6 +59,8 @@
                     var res = await Api.del('/api/teams/' + teamId + '/invite');
                     Ui.showAlert(document.getElementById('flash'), 'success', res.message);
                     await load();
+        // Thời gian thực (04/12): người khác đổi dữ liệu liên quan thì danh sách tự cập nhật, không phải tải lại trang.
+        if (window.EtomsLive) EtomsLive.watch(["teammember:*", "team:*"], function () { load(); });
                 } catch (err) {
                     Ui.showAlert(document.getElementById('flash'), 'danger', err.message);
                 }

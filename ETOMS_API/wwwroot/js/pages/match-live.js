@@ -171,5 +171,9 @@
         } catch (err) {
             root.innerHTML = ''; // trang trận đã tự báo lỗi "Không tìm thấy trận đấu"
         }
+        // Thời gian thực (04/12): trọng tài lưu ván / tỉ số là khung tỉ số trực tiếp cập nhật ngay (ô đang nhập không bị vẽ lại).
+        if (window.EtomsLive) EtomsLive.watch(null, async function () {
+            try { show((await Api.get("/api/matches/" + matchId + "/live")).data, false); } catch (e) { }
+        }, { whileTyping: true });
     });
 })();

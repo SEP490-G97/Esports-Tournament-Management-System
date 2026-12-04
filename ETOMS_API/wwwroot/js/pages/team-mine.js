@@ -129,6 +129,8 @@
         var me = await Ui.requireAuth(['PLAYER']);
         if (!me) return;
         await load();
+        // Thời gian thực (04/12): người khác đổi dữ liệu liên quan thì danh sách tự cập nhật, không phải tải lại trang.
+        if (window.EtomsLive) EtomsLive.watch(["team:*", "teammember:*"], function () { load(); });
         window.addEventListener('popstate', load);
     });
 })();

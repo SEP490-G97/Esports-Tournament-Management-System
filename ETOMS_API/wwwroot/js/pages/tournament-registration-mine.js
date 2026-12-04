@@ -206,5 +206,7 @@
         document.getElementById('registration-status-filter').addEventListener('change', applyFilters);
         document.getElementById('registration-search').addEventListener('input', applyFilters);
         load();
+        // Thời gian thực (04/12): người khác đổi dữ liệu liên quan thì danh sách tự cập nhật, không phải tải lại trang.
+        if (window.EtomsLive) EtomsLive.watch(["tournamentregistration:*", "paymentrecord:*"], function () { load(); });
     });
 })();

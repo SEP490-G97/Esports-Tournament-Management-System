@@ -11,7 +11,9 @@ namespace ETOMS_API.Hubs;
 // Trình duyệt đã đăng nhập mở một kết nối SignalR tới /hubs/notifications (layout.js); mỗi khi một dòng Notification
 // mới được lưu, máy chủ đẩy ngay tới đúng tài khoản nhận để chuông cập nhật số chưa đọc và hiện thông báo nhỏ.
 // Không kết nối được (mạng chặn WebSocket...) thì chuông vẫn tự hỏi lại định kỳ như trước.
-[Authorize]
+// 04/12: khách (chưa đăng nhập) cũng kết nối được để trang công khai (tỉ số trực tiếp, nhánh đấu) tự cập nhật qua tín hiệu
+// "changed". Thông báo riêng "notify" vẫn chỉ gửi theo tài khoản (Clients.User) nên khách không nhận được gì của ai.
+[AllowAnonymous]
 public sealed class NotificationHub : Hub
 {
     public const string Path = "/hubs/notifications";

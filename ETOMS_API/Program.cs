@@ -209,9 +209,11 @@ builder.Services.AddDbContext<EtomsDbContext>((sp, options) => options
     .ConfigureWarnings(w => { if (Environment.GetEnvironmentVariable("ETOMS_STRICT_EF") == "1") w.Throw(CoreEventId.FirstWithoutOrderByAndFilterWarning); })
     .AddInterceptors(keepOpen, sp.GetRequiredService<NotificationEmailInterceptor>(),   // + email cho người bật "Nhận thông báo qua email"
         sp.GetRequiredService<ETOMS_API.Hubs.NotificationPushInterceptor>(),          // + đẩy thông báo mới tới trình duyệt ngay (SignalR)
+        sp.GetRequiredService<ETOMS_API.Hubs.LiveChangeInterceptor>(),                // + báo mọi trang "trận / giải / đội X vừa đổi" để tự vẽ lại
         dataStamp, dataStampCmd));                                                     // + đổi dữ liệu (SaveChanges / ExecuteUpdate / SQL tay) là bỏ cache cũ
 builder.Services.AddSingleton<NotificationEmailInterceptor>();
 builder.Services.AddSingleton<ETOMS_API.Hubs.NotificationPushInterceptor>();
+builder.Services.AddSingleton<ETOMS_API.Hubs.LiveChangeInterceptor>();
 builder.Services.AddSingleton<NotificationMailQueue>();
 builder.Services.AddHostedService<NotificationMailWorker>();
 

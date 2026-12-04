@@ -456,5 +456,11 @@
         // trọng tài/BTC/đội trưởng, nên không cần bắt đăng nhập để xem.
         me = await Ui.currentUser();
         load();
+        // Thời gian thực (04/12): trọng tài điểm danh / nhập tỉ số, đội kia báo cáo… thì trang trận tự vẽ lại.
+        // Chỉ có tin nhắn phòng chờ mới thì không vẽ lại cả trang (phòng chờ tự lấy tin, giữ chỗ đang gõ).
+        if (window.EtomsLive) EtomsLive.watch(null, function (got) {
+            if (got.every(function (t) { return t.indexOf("matchchatmessage:") === 0 || /^(match|team|account|tournament):\d+$/.test(t); })) return;
+            load();
+        });
     });
 })();

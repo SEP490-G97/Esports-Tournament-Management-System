@@ -605,5 +605,7 @@
         var onChange = function () { if (!state.userMode) setMode(MOBILE.matches ? 'list' : 'tree'); };
         if (MOBILE.addEventListener) MOBILE.addEventListener('change', onChange); else MOBILE.addListener(onChange);
         load(true);
+        // Thời gian thực (04/12): trận vừa có kết quả / đổi cặp là nhánh đấu vẽ lại ngay.
+        if (window.EtomsLive) EtomsLive.watch(null, function () { load(false); });
     });
 })();

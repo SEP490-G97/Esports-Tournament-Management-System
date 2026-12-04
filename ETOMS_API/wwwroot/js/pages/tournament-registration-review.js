@@ -175,6 +175,8 @@
             searchTimer = window.setTimeout(load, 250);
         });
         load();
+        // Thời gian thực (04/12): người khác đổi dữ liệu liên quan thì danh sách tự cập nhật, không phải tải lại trang.
+        if (window.EtomsLive) EtomsLive.watch(null, function () { load(); });
 
         // Mục 10 (17/11): đội nộp đơn/giấy tờ mới thì Ban tổ chức thấy mà không cần tải lại trang — hỏi lại máy chủ
         // mỗi 30 giây khi tab đang mở. Bỏ qua lượt làm mới nếu đang gõ lý do / ghi chú để không mất chữ đang nhập.
