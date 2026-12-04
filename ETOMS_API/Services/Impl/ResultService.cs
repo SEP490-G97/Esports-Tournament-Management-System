@@ -165,7 +165,8 @@ public class ResultService : IResultService
             ReportedScoreA = scoreA,
             ReportedScoreB = scoreB,
             PerGameScores = perGameStored,
-            Status = "SUBMITTED"
+            Status = "SUBMITTED",
+            SubmittedAt = DateTime.UtcNow   // giờ UTC của ứng dụng (mốc "trận xong" của hạn báo cáo), không phụ thuộc múi giờ máy chủ DB
         };
         await _uow.Repository<MatchReport>().AddAsync(report);
         await _uow.SaveChangesAsync(); // cần MatchReportId cho Attachment
@@ -200,11 +201,16 @@ public class ResultService : IResultService
 
             var finalMatch = await _uow.Repository<Match>().GetByIdAsync(matchId);
             if (finalMatch?.Status == "DISPUTED")
-                return Result.Success("Đã nộp báo cáo. Hai báo cáo lệch nhau — trận đấu đã bị đóng băng và chuyển cho Trọng tài.");
+                return Result.Success("Đã nộp báo cáo. Kết quả chưa khớp (giữa hai đội, hoặc với tỉ số trọng tài ghi trong trận) — trận đấu đã bị khóa và chuyển cho Trọng tài phân xử.");
             return Result.Success("Đã nộp báo cáo. Hai báo cáo khớp nhau — trận đấu đã được xác nhận tự động.");
         }
 
-        return Result.Success("Đã nộp báo cáo thành công. Chờ đội đối thủ nộp báo cáo.");
+        // Đội này đã đánh xong → đội còn lại chỉ còn 15 phút (hoặc hạn theo lịch nếu sớm hơn).
+        await ReportDeadlineSync.RecomputeAsync(_uow, match);
+        await _uow.SaveChangesAsync();
+        return Result.Success(match.ReportDeadlineAt is DateTime dl
+            ? $"Đã nộp báo cáo thành công. Chờ đội đối thủ nộp báo cáo (hạn {dl.AddHours(7):HH:mm dd/MM/yyyy})."
+            : "Đã nộp báo cáo thành công. Chờ đội đối thủ nộp báo cáo.");
     }
 
     // ===== RES-02 (UC-28) =====
@@ -221,6 +227,17 @@ public class ResultService : IResultService
         var repA = reports[0];
         var repB = reports[1];
         bool agree = repA.ReportedScoreA == repB.ReportedScoreA && repA.ReportedScoreB == repB.ReportedScoreB;
+        // Góp ý 04/12: trọng tài đã ghi đủ kết quả từng ván (Tỉ số trực tiếp) thì hai báo cáo khớp nhau vẫn phải khớp với bản ghi
+        // của trọng tài (trước đây chỉ so hai đội với nhau: trọng tài ghi 2-0, hai đội cùng báo 2-1 vẫn tự xác nhận 2-1).
+        var live = await LiveGameWinnersAsync(match);
+        if (agree && live is not null && !SameAsLive(repA, live))
+        {
+            var (la, lb) = PerGameResult.Count(live);
+            await OpenConflictDisputeAsync(match, reports,
+                $"Trận #{match.MatchId}: hai đội cùng báo {repA.ReportedScoreA}-{repA.ReportedScoreB} nhưng kết quả từng ván trọng tài ghi trực tiếp là {la}-{lb}. Trận đã bị khóa, cần kiểm tra minh chứng và phân xử.",
+                $"Trận #{match.MatchId}: báo cáo của hai đội không khớp với kết quả trọng tài ghi trong trận nên trận chuyển sang tranh chấp. Trọng tài sẽ xem bằng chứng và ra phán quyết; kết quả sẽ được thông báo cho cả hai đội.");
+            return;
+        }
 
         if (agree)
         {
@@ -254,7 +271,7 @@ public class ResultService : IResultService
             if (match.WinnerTeamId.HasValue)
                 await AdvanceWinnerAsync(match, match.WinnerTeamId.Value);
         }
-        else if (await LiveGameWinnersAsync(match) is { } live)
+        else if (live is not null)
         {
             // Góp ý 30/11 "hệ thống xử lý thay vì bằng tay": hai báo cáo lệch nhưng trọng tài đã ghi kết quả TỪNG VÁN ngay
             // trong trận (Tỉ số trực tiếp) và đủ phân thắng thua → hệ thống tự xác nhận theo bản ghi đó, không cần mở tranh chấp.
@@ -282,27 +299,40 @@ public class ResultService : IResultService
         }
         else
         {
-            match.Status = "DISPUTED";
-            _uow.Repository<Match>().Update(match);
-            foreach (var r in reports) { r.Status = "CONFLICTING"; _uow.Repository<MatchReport>().Update(r); }
-
-            var dispute = new Dispute
-            {
-                MatchId = match.MatchId,
-                OpenReason = "CONFLICTING_REPORT",
-                Status = "OPEN"
-            };
-            await _uow.Repository<Dispute>().AddAsync(dispute);
-            await _uow.SaveChangesAsync();
-            // UC-28 A1: báo trọng tài của trận, không có thì Ban tổ chức.
-            await NotifyAdjudicatorAsync(match, "Tranh chấp mới: hai báo cáo lệch nhau",
-                $"Trận #{match.MatchId}: hai đội trưởng báo tỉ số khác nhau. Trận đã bị khóa, mở hồ sơ tranh chấp để phân xử.", dispute.DisputeId);
-            // Hai đội (đội trưởng + thành viên) biết trận của mình đang tranh chấp, chờ trọng tài phán quyết.
-            await NotifyTeamsAsync(match, "DISPUTE", "Trận đấu đang tranh chấp",
-                $"Trận #{match.MatchId}: báo cáo tỉ số của hai đội không khớp nên trận chuyển sang tranh chấp. Trọng tài sẽ xem bằng chứng và ra phán quyết; kết quả sẽ được thông báo cho cả hai đội.",
-                "/result/history.html?matchId=" + match.MatchId);
-            await _uow.SaveChangesAsync();
+            await OpenConflictDisputeAsync(match, reports,
+                $"Trận #{match.MatchId}: hai đội trưởng báo tỉ số khác nhau. Trận đã bị khóa, mở hồ sơ tranh chấp để phân xử.",
+                $"Trận #{match.MatchId}: báo cáo tỉ số của hai đội không khớp nên trận chuyển sang tranh chấp. Trọng tài sẽ xem bằng chứng và ra phán quyết; kết quả sẽ được thông báo cho cả hai đội.");
         }
+    }
+
+    // Báo cáo (đã khớp giữa hai đội) có giống kết quả từng ván trọng tài ghi không: cùng tỉ số chung cuộc, và nếu báo cáo
+    // có danh sách từng ván thì cùng đội thắng từng ván.
+    private static bool SameAsLive(MatchReport report, List<char> live)
+    {
+        var (la, lb) = PerGameResult.Count(live);
+        if (report.ReportedScoreA != la || report.ReportedScoreB != lb) return false;
+        return PerGameResult.ParseStored(report.PerGameScores) is not { } games || games.SequenceEqual(live);
+    }
+
+    // UC-28 A1: khóa trận, mở tranh chấp "báo cáo lệch nhau", báo trọng tài (không có thì Ban tổ chức) và hai đội.
+    private async Task OpenConflictDisputeAsync(Match match, List<MatchReport> reports, string adjudicatorBody, string teamsBody)
+    {
+        match.Status = "DISPUTED";
+        _uow.Repository<Match>().Update(match);
+        foreach (var r in reports) { r.Status = "CONFLICTING"; _uow.Repository<MatchReport>().Update(r); }
+
+        var dispute = new Dispute
+        {
+            MatchId = match.MatchId,
+            OpenReason = "CONFLICTING_REPORT",
+            Status = "OPEN"
+        };
+        await _uow.Repository<Dispute>().AddAsync(dispute);
+        await _uow.SaveChangesAsync();
+        await NotifyAdjudicatorAsync(match, "Tranh chấp mới: kết quả không khớp", adjudicatorBody, dispute.DisputeId);
+        // Hai đội (đội trưởng + thành viên) biết trận của mình đang tranh chấp, chờ trọng tài phán quyết.
+        await NotifyTeamsAsync(match, "DISPUTE", "Trận đấu đang tranh chấp", teamsBody, "/result/history.html?matchId=" + match.MatchId);
+        await _uow.SaveChangesAsync();
     }
 
     // Kết quả từng ván trọng tài/BTC ghi trực tiếp (bảng MatchGame, mục Tỉ số trực tiếp), dạng A/B liên tục từ ván 1.
