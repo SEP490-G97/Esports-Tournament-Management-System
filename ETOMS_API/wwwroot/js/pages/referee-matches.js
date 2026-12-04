@@ -42,5 +42,7 @@
         if (!me) return;
         try { render(await Api.get('/api/referee/matches')); }
         catch (err) { Ui.showAlert(el('flash'), 'danger', err.message || 'Không tải được danh sách trận.'); }
+        // Thời gian thực (04/12): trận nào đổi (điểm danh, báo cáo, lịch) là danh sách cập nhật ngay.
+        if (window.EtomsLive) EtomsLive.watch(["match:*"], async function () { try { render(await Api.get("/api/referee/matches")); } catch (e) { } });
     });
 })();

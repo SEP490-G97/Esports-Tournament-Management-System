@@ -134,5 +134,7 @@
             return;
         }
         if (await load(true)) schedule();
+        // Thời gian thực (04/12): có thay đổi của giải là cập nhật ngay, không chờ lượt hỏi định kỳ.
+        if (window.EtomsLive) EtomsLive.watch(null, function () { load(false); });
     });
 })();

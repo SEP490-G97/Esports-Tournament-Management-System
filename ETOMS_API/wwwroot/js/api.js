@@ -63,7 +63,7 @@ var Api = (function () {
         } else {
             shared = {};
             r = await sendWrite(method, url, body, isForm);
-            if (r.ok) clearTabCache();
+            if (r.ok) { clearTabCache(); lastWrite = Date.now(); }
         }
         var json = null;
         if (r.text) {
@@ -81,6 +81,7 @@ var Api = (function () {
 
     // Góp ý GVHD 30/11 "sang trang mới thì dữ liệu phải cập nhật luôn": ghi xong thì xoá bộ nhớ tạm trong tab
     // (số đội, vai trò đơn vị… ở menu tài khoản — layout.js) để trang kế tiếp đọc dữ liệu mới, không đợi hết hạn.
+    var lastWrite = 0;   // lúc tab này ghi thành công gần nhất (layout.js: không tự tải lại vì chính thay đổi của mình)
     function clearTabCache() {
         try {
             for (var i = sessionStorage.length - 1; i >= 0; i--) {
@@ -169,6 +170,7 @@ var Api = (function () {
         // fetch có JWT (tự làm mới token khi 401), trả Response thô — cho dữ liệu nhị phân như ảnh.
         fetchRaw: function (url, opts) { return authedFetch(url, opts); },
         clearCache: function () { shared = {}; },
+        lastWriteAt: function () { return lastWrite; },
         get: function (url) { return request('GET', url); },
         post: function (url, body) { return request('POST', url, body, false); },
         patch: function (url, body) { return request('PATCH', url, body, false); },
