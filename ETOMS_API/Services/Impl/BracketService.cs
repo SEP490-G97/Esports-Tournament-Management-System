@@ -77,20 +77,17 @@ public class BracketService : IBracketService
                 seedOrder = approved.OrderByDescending(t => t.Elo).ThenBy(t => t.SeedRank).Select(t => t.TeamId).ToList();
                 request.SeedingMethod = "BY_RANKING";   // giá trị lưu xuống BracketNode (CHECK chỉ có 3 giá trị)
                 break;
-            // Góp ý 30/11: bốc thăm theo bậc hạng — ngẫu nhiên TRONG từng bậc (Kim cương, Bạch kim, Vàng, Bạc), rồi xếp bậc cao
-            // làm hạt giống trên. Với cây chuẩn: vòng đầu Kim cương gặp Bạc, Bạch kim gặp Vàng; hai đội Kim cương chỉ có thể gặp
-            // nhau từ bán kết. Vòng bảng chia "rắn bò" nên mỗi bảng có đội của mọi bậc.
+            // "Bốc thăm ngẫu nhiên" (góp ý 30/11, gộp 04/12 — không tách lựa chọn riêng): ngẫu nhiên TRONG từng bậc Elo
+            // (Kim cương, Bạch kim, Vàng, Bạc), rồi xếp bậc cao làm hạt giống trên. Với cây chuẩn: vòng đầu Kim cương gặp Bạc,
+            // Bạch kim gặp Vàng; hai đội Kim cương chỉ gặp nhau từ bán kết. Vòng bảng chia "rắn bò" nên mỗi bảng có đủ các bậc.
+            // Chưa đội nào có trận đã tính Elo (mọi đội 1000) thì đúng là bốc thăm ngẫu nhiên hoàn toàn.
             case "TIER_DRAW":
+            case "RANDOM_DRAW":
                 randomSeed = Environment.TickCount;
                 var tierRng = new Random(randomSeed.Value);
                 seedOrder = approved.GroupBy(t => t.Tier).OrderBy(g => g.Key)
                     .SelectMany(g => g.OrderBy(_ => tierRng.Next())).Select(t => t.TeamId).ToList();
                 request.SeedingMethod = "RANDOM_DRAW";
-                break;
-            case "RANDOM_DRAW":
-                randomSeed = Environment.TickCount;
-                var rng = new Random(randomSeed.Value);
-                seedOrder = approved.Select(t => t.TeamId).OrderBy(_ => rng.Next()).ToList();
                 break;
             case "MANUAL":
                 var approvedIds = approved.Select(t => t.TeamId).ToHashSet();

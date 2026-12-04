@@ -51,7 +51,8 @@
             // Video chiếm cột chính (rộng nhất có thể); tỉ số + danh sách livestream gom sang cột phụ bên phải,
             // màn hẹp thì xếp xuống dưới video.
             root.innerHTML = '<div class="live-layout">' +
-                '<section class="card-etoms live-stage"><div class="body" id="live-player-box"></div></section>' +
+                '<div class="live-top"><section class="card-etoms live-stage" id="live-stage"><div class="body" id="live-player-box"></div></section>' +
+                '<div class="live-chat-col" id="live-chat"></div></div>' +
                 '<aside class="live-aside">' +
                 '<section class="card-etoms" id="live-match-card" hidden><div class="body">' +
                 '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2"><div class="section-title m-0">Tỉ số trận đấu</div>' +
@@ -80,6 +81,10 @@
         if (playerKey !== shownPlayerKey) {
             document.getElementById('live-player-box').innerHTML = LivePlayer.playerHtml(s);
             shownPlayerKey = playerKey;
+            // Bình luận + quà ảo (04/12): mỗi livestream một khung riêng; đổi kênh / đổi trạng thái phát thì nạp lại khung.
+            if (window.StreamChat) StreamChat.mount(document.getElementById('live-chat'), s.livestreamId, {
+                stage: function () { return document.getElementById('live-stage'); }
+            });
         }
         loadMatch(s);
     }

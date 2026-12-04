@@ -96,5 +96,6 @@
         el('n-status').addEventListener('change', syncPin);
         el('news-form').addEventListener('submit', save);
         load();
+        if (window.EtomsLive) EtomsLive.watch(['contentitem:*'], load);   // Thời gian thực (04/12): dữ liệu đổi ở nơi khác thì tự vẽ lại, không phải tải lại trang.
     });
 })();

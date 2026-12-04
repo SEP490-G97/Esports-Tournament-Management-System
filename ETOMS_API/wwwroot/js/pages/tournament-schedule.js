@@ -214,13 +214,19 @@
             showEmpty('Không xác định được giải đấu', 'Đường dẫn thiếu mã giải.');
             return;
         }
-        try {
-            var res = await Api.get('/api/tournaments/' + tournamentId + '/schedule');
-            render(res.data);
-        } catch (err) {
-            if (err.status === 404) showEmpty('Không tìm thấy giải đấu', 'Giải không tồn tại.');
-            else if (err.status === 403) showEmpty('Bạn không thể xếp lịch cho giải này', 'Chỉ Ban tổ chức của giải được xếp lịch thi đấu.');
-            else showEmpty('Không tải được lịch thi đấu', err.message);
+        // quiet: làm mới ngầm khi dữ liệu đổi ở nơi khác (thời gian thực 04/12) — lỗi thoáng qua thì giữ nội dung đang hiện.
+        async function load(quiet) {
+            try {
+                var res = await Api.get('/api/tournaments/' + tournamentId + '/schedule');
+                render(res.data);
+            } catch (err) {
+                if (quiet && err.status !== 403 && err.status !== 404) return;
+                if (err.status === 404) showEmpty('Không tìm thấy giải đấu', 'Giải không tồn tại.');
+                else if (err.status === 403) showEmpty('Bạn không thể xếp lịch cho giải này', 'Chỉ Ban tổ chức của giải được xếp lịch thi đấu.');
+                else showEmpty('Không tải được lịch thi đấu', err.message);
+            }
         }
+        await load();
+        if (window.EtomsLive) EtomsLive.watch(null, function () { return load(true); }, { guard: '#schedule-root' });
     });
 })();

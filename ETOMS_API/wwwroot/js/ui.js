@@ -407,6 +407,57 @@ var Ui = (function () {
     // Kiểm email người cần mời vào đơn vị NGAY khi đang gõ (góp ý 28/11): sai email, không phải Ban tổ chức, đã thuộc đơn vị
     // khác… thì báo luôn dưới ô, và đánh dấu ô (data-invitee-bad) để form chặn gửi. getOrgId: hàm trả mã đơn vị (hoặc null
     // khi đang lập đơn vị mới).
+    // UC-42 — bấm vào nhà tài trợ ở bất kỳ trang công khai nào: mở hộp chi tiết (logo, hạng cao nhất, website,
+    // các giải nhà tài trợ đồng hành). Gắn bằng thuộc tính data-sponsor="Tên nhà tài trợ" trên thẻ bất kỳ.
+    var sponsorBox = null;
+    function sponsorDetail(name) {
+        var esc = escapeHtml;
+        if (!sponsorBox) {
+            sponsorBox = document.createElement('div');
+            sponsorBox.className = 'modal-overlay sponsor-modal';
+            sponsorBox.setAttribute('role', 'dialog');
+            sponsorBox.setAttribute('aria-modal', 'true');
+            sponsorBox.innerHTML = '<div class="modal-box"><div class="sp-body"></div>' +
+                '<div class="modal-actions"><button type="button" class="btn btn-ghost" data-close>Đóng</button></div></div>';
+            document.body.appendChild(sponsorBox);
+            var close = function () { sponsorBox.classList.remove('show'); };
+            sponsorBox.addEventListener('click', function (e) { if (e.target === sponsorBox || e.target.closest('[data-close]')) close(); });
+            document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && sponsorBox.classList.contains('show')) close(); });
+        }
+        var body = sponsorBox.querySelector('.sp-body');
+        body.innerHTML = '<div class="text-muted py-3">Đang tải thông tin nhà tài trợ…</div>';
+        sponsorBox.classList.add('show');
+        sponsorBox.querySelector('[data-close]').focus();
+        Api.get('/api/sponsors/profile?name=' + encodeURIComponent(name)).then(function (res) {
+            var s = (res && res.data) || {};
+            var logo = safeUrl(s.logoUrl), site = safeUrl(s.websiteUrl);
+            var head = '<div class="sp-head">' +
+                (logo ? '<img class="sp-logo" src="' + esc(logo) + '" alt="Logo ' + esc(s.name) + '">'
+                      : '<span class="sp-logo sponsor-initial">' + esc((s.name || '?').trim().charAt(0).toUpperCase()) + '</span>') +
+                '<div class="min-w-0"><div class="modal-title mb-1">' + esc(s.name) + '</div>' +
+                '<span class="badge badge-gold">Hạng ' + esc(s.topTierLabel) + '</span> ' +
+                '<span class="text-muted small">Đồng hành cùng ' + Number(s.tournamentCount || 0) + ' giải</span></div></div>';
+            var list = (s.tournaments || []).map(function (t) {
+                return '<a class="sp-tour" href="/bracket/view.html?id=' + Number(t.tournamentId) + '">' +
+                    '<span class="min-w-0"><span class="sp-tour-name">' + esc(t.tournamentName) + '</span>' +
+                    '<span class="sp-tour-sub">' + esc(t.gameName) + ' · ' + esc(fmtDateTime(t.startAt)) + '</span></span>' +
+                    '<span class="sp-tour-side"><span class="badge ' + esc(t.statusClass || '') + '">' + esc(t.status) + '</span>' +
+                    '<span class="sp-tour-tier">Hạng ' + esc(t.tierLabel) + '</span></span></a>';
+            }).join('');
+            body.innerHTML = head + '<div class="sp-sec">Các giải được tài trợ</div><div class="sp-tours">' + list + '</div>' +
+                (site ? '<a class="btn btn-primary w-100 mt-3" href="' + esc(site) + '" target="_blank" rel="noopener noreferrer sponsored">Truy cập website nhà tài trợ ↗</a>'
+                      : '<div class="text-muted small mt-3">Nhà tài trợ chưa cung cấp website.</div>');
+        }).catch(function (err) {
+            body.innerHTML = '<div class="text-muted py-3">' + esc((err && err.message) || 'Không tải được thông tin nhà tài trợ.') + '</div>';
+        });
+    }
+    document.addEventListener('click', function (e) {
+        var el = e.target.closest && e.target.closest('[data-sponsor]');
+        if (!el || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        e.preventDefault();
+        sponsorDetail(el.getAttribute('data-sponsor'));
+    });
+
     function inviteeCheck(input, getOrgId) {
         if (!input || input.dataset.inviteeCheck) return;
         input.dataset.inviteeCheck = '1';
@@ -443,7 +494,7 @@ var Ui = (function () {
     }
 
     return {
-        addPasswordToggles: addPasswordToggles, inviteeCheck: inviteeCheck,
+        addPasswordToggles: addPasswordToggles, inviteeCheck: inviteeCheck, sponsorDetail: sponsorDetail,
         localInputValue: localInputValue, liveTimeline: liveTimeline, autoFilter: autoFilter,
         parseUtc: parseUtc, fmtDateTime: fmtDateTime, limitList: limitList, pagerHtml: pagerHtml, listPager: listPager, tablePager: tablePager,
         escapeHtml: escapeHtml, safeUrl: safeUrl, avatarInner: avatarInner, showAlert: showAlert, clearAlert: clearAlert, clearFieldErrors: clearFieldErrors,

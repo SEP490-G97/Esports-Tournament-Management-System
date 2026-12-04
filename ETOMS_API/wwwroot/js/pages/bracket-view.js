@@ -215,6 +215,8 @@
         if (!items.length) return;
         var section = document.createElement('section');
         section.className = 'card-etoms mt-3';
+        section.id = 'ov-news';
+        var oldNews = document.getElementById('ov-news'); if (oldNews) oldNews.remove();
         section.innerHTML = '<div class="body"><div class="ov-h">Tin tức của giải</div><div class="d-grid gap-2">' + items.slice(0, 5).map(function (n) {
             return '<a class="member-card" href="/news/index.html?id=' + Number(n.contentItemId) + '"><div class="grow min-w-0"><div class="nm text-truncate">' + esc(n.title) +
                 '</div><div class="rl">' + esc(fmtDate(n.publishedAt)) + '</div></div></a>';
@@ -227,18 +229,21 @@
         try { list = ((await Api.get('/api/marketing/tournaments/' + id)).data || {}).sponsors || []; } catch (e) { return; }
         if (!list.length) return;
         var cards = list.map(function (s) {
-            var site = Ui.safeUrl(s.websiteUrl), logo = Ui.safeUrl(s.logoUrl);
-            // BR-SPN-01: cỡ logo theo hạng tài trợ (sponsor-tier-*).
+            var logo = Ui.safeUrl(s.logoUrl);
+            // BR-SPN-01: cỡ logo theo hạng tài trợ (sponsor-tier-*). Bấm mở hộp chi tiết nhà tài trợ (Ui.sponsorDetail).
             var tierClass = ' sponsor-tier-' + String(s.tier || 'PARTNER').toLowerCase();
-            var inner = (logo ? '<img class="sponsor-logo' + tierClass + '" src="' + esc(logo) + '" alt="" loading="lazy">' : '') +
+            var inner = (logo ? '<img class="sponsor-logo' + tierClass + '" src="' + esc(logo) + '" alt="" loading="lazy">'
+                              : '<span class="sponsor-logo sponsor-initial' + tierClass + '">' + esc((s.name || '?').trim().charAt(0).toUpperCase()) + '</span>') +
                 '<span class="sponsor-name">' + esc(s.name) + '</span>' +
-                '<span class="badge badge-gold">Hạng ' + esc(TIER[s.tier] || s.tier) + '</span>';
-            return '<div class="col-6 col-md-4 col-lg-3">' + (site
-                ? '<a class="ad-slot sponsor-card h-100" href="' + esc(site) + '" target="_blank" rel="noopener noreferrer sponsored">' + inner + '</a>'
-                : '<div class="ad-slot sponsor-card h-100">' + inner + '</div>') + '</div>';
+                '<span class="badge badge-gold">Hạng ' + esc(TIER[s.tier] || s.tier) + '</span>' +
+                '<span class="sponsor-more">Xem chi tiết →</span>';
+            return '<div class="col-6 col-md-4 col-lg-3"><button type="button" class="ad-slot sponsor-card h-100 w-100" data-sponsor="' +
+                esc(s.name) + '" title="Xem chi tiết nhà tài trợ">' + inner + '</button></div>';
         }).join('');
         var section = document.createElement('section');
         section.className = 'card-etoms mt-3';
+        section.id = 'ov-sponsors';
+        var oldSp = document.getElementById('ov-sponsors'); if (oldSp) oldSp.remove();   // làm mới thời gian thực: không thêm trùng
         section.innerHTML = '<div class="body"><div class="ov-h">Nhà tài trợ</div><div class="row g-3">' + cards + '</div></div>';
         document.getElementById('overview-root').appendChild(section);
     }
@@ -260,18 +265,24 @@
             root.innerHTML = '<div class="card-etoms"><div class="empty"><h3>Thiếu mã giải</h3><p>Hãy mở giải từ <a href="/tournament/index.html">danh sách giải</a>.</p></div></div>';
             return;
         }
-        try {
-            var res = await Api.get('/api/tournaments/' + id + '/overview');
-            render(res.data);
-            markMyRegistration(id);
-            showWaitlist(id);
-            await loadNews(id);
-            loadSponsors(id);
-        } catch (err) {
-            // UC-36 E2: giải không tồn tại hoặc còn Nháp -> báo không tìm thấy, gợi ý về danh sách.
-            root.innerHTML = '<div class="card-etoms"><div class="empty"><h3>' +
-                (err.status === 404 ? 'Không tìm thấy giải đấu' : 'Không tải được thông tin giải') + '</h3><p>' +
-                Ui.escapeHtml(err.message || '') + '</p><a class="btn btn-primary mt-3" href="/tournament/index.html">Về danh sách giải</a></div></div>';
+        // quiet: làm mới ngầm khi dữ liệu đổi ở nơi khác (thời gian thực 04/12) — lỗi thoáng qua thì giữ nội dung đang hiện.
+        async function load(quiet) {
+            try {
+                var res = await Api.get('/api/tournaments/' + id + '/overview');
+                render(res.data);
+                markMyRegistration(id);
+                showWaitlist(id);
+                await loadNews(id);
+                loadSponsors(id);
+            } catch (err) {
+                if (quiet && err.status !== 403 && err.status !== 404) return;
+                // UC-36 E2: giải không tồn tại hoặc còn Nháp -> báo không tìm thấy, gợi ý về danh sách.
+                root.innerHTML = '<div class="card-etoms"><div class="empty"><h3>' +
+                    (err.status === 404 ? 'Không tìm thấy giải đấu' : 'Không tải được thông tin giải') + '</h3><p>' +
+                    Ui.escapeHtml(err.message || '') + '</p><a class="btn btn-primary mt-3" href="/tournament/index.html">Về danh sách giải</a></div></div>';
+            }
         }
+        await load();
+        if (window.EtomsLive) EtomsLive.watch(null, function () { return load(true); });
     });
 })();

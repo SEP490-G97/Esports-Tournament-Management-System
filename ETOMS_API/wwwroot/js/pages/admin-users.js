@@ -412,6 +412,8 @@
         $('next').addEventListener('click', () => { state.page++; load(); });
 
         load();
+        // Thời gian thực (04/12): tài khoản mới đăng ký / bị khóa ở nơi khác thì danh sách tự cập nhật.
+        if (window.EtomsLive) EtomsLive.watch(['account:*'], load);
     }
 
     document.addEventListener('DOMContentLoaded', init);

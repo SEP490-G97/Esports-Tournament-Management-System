@@ -173,5 +173,6 @@
             try { selected = decodeURIComponent(location.hash.slice(1)); } catch (e) { selected = null; }
         }
         load(true);
+        if (window.EtomsLive) EtomsLive.watch(null, function () { load(false); });   // Thời gian thực (04/12): dữ liệu đổi ở nơi khác thì tự vẽ lại, không phải tải lại trang.
     });
 })();

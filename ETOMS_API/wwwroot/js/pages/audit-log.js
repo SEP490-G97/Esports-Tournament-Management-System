@@ -98,5 +98,6 @@
             window.scrollTo({ top: 0, behavior: 'smooth' });
         });
         await load();
+        if (window.EtomsLive) EtomsLive.watch(isAdmin ? ['account:*', 'tournament:*', 'team:*', 'organization:*'] : null, load, { min: 8000 });   // Thời gian thực (04/12): dữ liệu đổi ở nơi khác thì tự vẽ lại, không phải tải lại trang.
     });
 })();

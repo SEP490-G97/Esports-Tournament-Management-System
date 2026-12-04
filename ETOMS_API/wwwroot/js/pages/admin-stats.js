@@ -59,5 +59,6 @@
         if (!me) return;
         el('months').addEventListener('change', load);
         load();
+        if (window.EtomsLive) EtomsLive.watch(['tournament:*', 'account:*', 'team:*', 'tournamentregistration:*'], load, { min: 15000 });   // Thời gian thực (04/12): dữ liệu đổi ở nơi khác thì tự vẽ lại, không phải tải lại trang.
     });
 })();

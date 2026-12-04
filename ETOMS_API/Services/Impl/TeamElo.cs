@@ -32,8 +32,8 @@ internal static class TeamElo
             double ra = R(g.A), rb = R(g.B);
             double expectA = 1.0 / (1.0 + Math.Pow(10, (rb - ra) / 400.0));
             double scoreA = g.W == g.A ? 1 : 0;
-            rating[g.A] = ra + K * (scoreA - expectA);
-            rating[g.B] = rb + K * ((1 - scoreA) - (1 - expectA));
+            rating[g.A] = Math.Max(0, ra + K * (scoreA - expectA));   // Elo không âm (góp ý 04/12)
+            rating[g.B] = Math.Max(0, rb + K * ((1 - scoreA) - (1 - expectA)));
             played[g.A] = played.GetValueOrDefault(g.A) + 1;
             played[g.B] = played.GetValueOrDefault(g.B) + 1;
         }

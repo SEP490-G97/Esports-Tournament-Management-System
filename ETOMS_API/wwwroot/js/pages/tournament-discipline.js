@@ -186,5 +186,6 @@
             } catch (err) { Ui.applyFieldErrors(f, err.fieldErrors); Ui.showAlert(flash, 'danger', err.message || 'Không hủy được thẻ phạt.'); }
         });
         await load();
+        if (window.EtomsLive) EtomsLive.watch(null, load, { guard: '#pen-root' });   // Thời gian thực (04/12): dữ liệu đổi ở nơi khác thì tự vẽ lại, không phải tải lại trang.
     });
 })();

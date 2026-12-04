@@ -17,6 +17,91 @@ namespace ETOMS_API.Hubs;
 public sealed class NotificationHub : Hub
 {
     public const string Path = "/hubs/notifications";
+
+    private readonly StreamChatStore _chat;
+    private readonly ETOMS_API.Repositories.EtomsDbContext _db;
+
+    public NotificationHub(StreamChatStore chat, ETOMS_API.Repositories.EtomsDbContext db)
+    {
+        _chat = chat;
+        _db = db;
+    }
+
+    // ---------- Bình luận + tặng quà khi xem livestream (Hubs/StreamChat.cs) ----------
+    private static string Room(int livestreamId) => "stream:" + livestreamId;
+    private int? Me => int.TryParse(Context.User?.FindFirst("sub")?.Value, out var id) ? id : null;
+
+    private static object Dto(StreamChatStore.Message m) => new
+    {
+        id = m.Id, livestreamId = m.LivestreamId, kind = m.Kind, accountId = m.AccountId, name = m.Name, avatarUrl = m.AvatarUrl,
+        body = m.Body, giftCode = m.GiftCode, giftIcon = m.GiftIcon, giftLabel = m.GiftLabel, at = m.At
+    };
+
+    /// <summary>Vào khung bình luận của một livestream: nhận tin gần đây + danh sách quà; từ giờ nhận tin mới ngay.</summary>
+    public async Task<object> JoinStream(int livestreamId)
+    {
+        var s = await StreamChatLookup.StreamAsync(_chat, _db, livestreamId, fresh: true) ?? throw new HubException("Livestream không còn tồn tại.");
+        if (s.TournamentStatus == "DRAFT" && Me != s.OrganizerAccountId) throw new HubException("Livestream không còn tồn tại.");
+        await Groups.AddToGroupAsync(Context.ConnectionId, Room(livestreamId));
+        var viewer = Me is int id ? await StreamChatLookup.ViewerAsync(_chat, _db, id) : null;
+        return new
+        {
+            messages = _chat.Recent(livestreamId).Select(Dto),
+            gifts = StreamChatStore.Gifts.Select(g => new { code = g.Code, label = g.Label, icon = g.Icon }),
+            giftCount = _chat.GiftCount(livestreamId),
+            open = s.StreamStatus == "LIVE" && s.TournamentStatus != "CANCELLED",
+            canSend = viewer is { Status: "ACTIVE" },
+            canModerate = viewer is not null && (viewer.Role == "ADMIN" || viewer.AccountId == s.OrganizerAccountId),
+            maxLength = StreamChatStore.MaxBody,
+        };
+    }
+
+    public Task LeaveStream(int livestreamId) => Groups.RemoveFromGroupAsync(Context.ConnectionId, Room(livestreamId));
+
+    private async Task<(StreamChatStore.StreamInfo S, StreamChatStore.Viewer V)> SenderAsync(int livestreamId)
+    {
+        if (Me is not int id) throw new HubException("Vui lòng đăng nhập để bình luận hoặc tặng quà.");
+        var v = await StreamChatLookup.ViewerAsync(_chat, _db, id);
+        if (v is null || v.Status != "ACTIVE") throw new HubException("Tài khoản của bạn hiện không được phép bình luận.");
+        var s = await StreamChatLookup.StreamAsync(_chat, _db, livestreamId) ?? throw new HubException("Livestream không còn tồn tại.");
+        if (s.StreamStatus != "LIVE" || s.TournamentStatus == "CANCELLED")
+            throw new HubException("Livestream chưa phát hoặc đã kết thúc — khung bình luận đang đóng.");
+        return (s, v);
+    }
+
+    public async Task SendStreamChat(int livestreamId, string body)
+    {
+        var text = StreamChatStore.Clean(body);
+        if (text.Length == 0) throw new HubException("Vui lòng nhập nội dung bình luận.");
+        var (_, v) = await SenderAsync(livestreamId);
+        if (!_chat.TryThrottle(v.AccountId, "chat", TimeSpan.FromSeconds(2))) throw new HubException("Bạn bình luận nhanh quá, chờ một chút nhé.");
+        var m = new StreamChatStore.Message(_chat.NextId(), livestreamId, "chat", v.AccountId, v.Name, v.AvatarUrl, text, null, null, null, DateTime.UtcNow);
+        _chat.Add(m);
+        await Clients.Group(Room(livestreamId)).SendAsync("streamChat", Dto(m));
+    }
+
+    public async Task SendStreamGift(int livestreamId, string giftCode)
+    {
+        var gift = StreamChatStore.Gifts.FirstOrDefault(g => g.Code == giftCode) ?? throw new HubException("Quà không hợp lệ.");
+        var (_, v) = await SenderAsync(livestreamId);
+        if (!_chat.TryThrottle(v.AccountId, "gift", TimeSpan.FromSeconds(3))) throw new HubException("Bạn tặng quà nhanh quá, chờ vài giây nhé.");
+        var m = new StreamChatStore.Message(_chat.NextId(), livestreamId, "gift", v.AccountId, v.Name, v.AvatarUrl,
+            "đã tặng " + gift.Label, gift.Code, gift.Icon, gift.Label, DateTime.UtcNow);
+        _chat.Add(m);
+        await Clients.Group(Room(livestreamId)).SendAsync("streamChat", Dto(m));
+    }
+
+    /// <summary>Ban tổ chức của giải / Quản trị viên gỡ bình luận không phù hợp.</summary>
+    public async Task DeleteStreamChat(int livestreamId, long messageId)
+    {
+        if (Me is not int id) throw new HubException("Vui lòng đăng nhập.");
+        var v = await StreamChatLookup.ViewerAsync(_chat, _db, id);
+        var s = await StreamChatLookup.StreamAsync(_chat, _db, livestreamId) ?? throw new HubException("Livestream không còn tồn tại.");
+        if (v is null || !(v.Role == "ADMIN" || v.AccountId == s.OrganizerAccountId))
+            throw new HubException("Chỉ Ban tổ chức của giải hoặc Quản trị viên mới gỡ được bình luận.");
+        if (_chat.Remove(livestreamId, messageId) is not null)
+            await Clients.Group(Room(livestreamId)).SendAsync("streamChatRemoved", new { id = messageId });
+    }
 }
 
 /// <summary>Định danh người dùng của SignalR = claim "sub" (mã tài khoản) trong JWT.</summary>
@@ -53,6 +138,12 @@ public sealed class NotificationPushInterceptor : SaveChangesInterceptor
     {
         if (ctx is null || !_pending.TryGetValue(ctx, out var list)) return;
         _pending.Remove(ctx);
+        try { PushCore(list); }
+        catch (Exception ex) { _log.LogWarning(ex, "Đẩy thông báo thời gian thực thất bại"); }   // phần phụ: không làm hỏng thao tác lưu
+    }
+
+    private void PushCore(List<Notification> list)
+    {
         // Chỉ dòng đã lưu thật (có mã) và hiện trong web (IsRead = false); dòng chỉ gửi email thì không đẩy.
         foreach (var g in list.Where(n => n.NotificationId > 0 && !n.IsRead).GroupBy(n => n.AccountId))
         {

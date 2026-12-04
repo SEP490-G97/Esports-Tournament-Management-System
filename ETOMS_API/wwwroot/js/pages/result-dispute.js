@@ -250,13 +250,19 @@
         if (!disputeId) { root.innerHTML = '<div class="card-etoms"><div class="empty"><h3>Thiếu mã tranh chấp</h3></div></div>'; return; }
         var me = await Ui.requireAuth();
         if (!me) return;
-        try {
-            var d = await Api.get('/api/disputes/' + disputeId);
-            render(d);
-        } catch (err) {
-            if (err.status === 403) root.innerHTML = '<div class="card-etoms"><div class="empty"><h3>Bạn không phải Trọng tài/Ban tổ chức của tranh chấp này</h3></div></div>';
-            else if (err.status === 404) root.innerHTML = '<div class="card-etoms"><div class="empty"><h3>Không tìm thấy tranh chấp</h3></div></div>';
-            else root.innerHTML = '<div class="card-etoms"><div class="empty"><h3>Có lỗi xảy ra</h3><p>' + Ui.escapeHtml(err.message) + '</p></div></div>';
+        // quiet: làm mới ngầm khi dữ liệu đổi ở nơi khác (thời gian thực 04/12) — lỗi thoáng qua thì giữ nội dung đang hiện.
+        async function load(quiet) {
+            try {
+                var d = await Api.get('/api/disputes/' + disputeId);
+                render(d);
+            } catch (err) {
+                if (quiet && err.status !== 403 && err.status !== 404) return;
+                if (err.status === 403) root.innerHTML = '<div class="card-etoms"><div class="empty"><h3>Bạn không phải Trọng tài/Ban tổ chức của tranh chấp này</h3></div></div>';
+                else if (err.status === 404) root.innerHTML = '<div class="card-etoms"><div class="empty"><h3>Không tìm thấy tranh chấp</h3></div></div>';
+                else root.innerHTML = '<div class="card-etoms"><div class="empty"><h3>Có lỗi xảy ra</h3><p>' + Ui.escapeHtml(err.message) + '</p></div></div>';
+            }
         }
+        await load();
+        if (window.EtomsLive) EtomsLive.watch(null, function () { return load(true); }, { guard: '#dispute-root' });
     });
 })();
