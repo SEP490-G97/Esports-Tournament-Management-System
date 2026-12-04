@@ -7,10 +7,22 @@ window.StreamChat = (function () {
     var current = null;   // chỉ một khung đang mở mỗi trang
     var wired = false;
 
+    // Câu báo cho người dùng: máy chủ trả { ok: false, message } khi từ chối (gửi nhanh quá...); lỗi kết nối của SignalR
+    // (tiếng Anh, vd "Server timeout elapsed...") đổi sang câu tiếng Việt — không bao giờ hiện lỗi kỹ thuật.
     function serverMessage(err) {
         var m = (err && err.message) || '';
         var i = m.indexOf('HubException:');
-        return i >= 0 ? m.slice(i + 13).trim() : (m || 'Không gửi được, vui lòng thử lại.');
+        if (i >= 0) return m.slice(i + 13).trim();
+        if (err && err.soft) return m;
+        if (/[^\u0000-\u007F]/.test(m)) return m;   // câu tiếng Việt sẵn (vd EtomsLive.invoke chờ kết nối quá lâu)
+        if (/timeout|disconnect|connection|canceled|cancelled|closed/i.test(m)) return 'Mất kết nối tới máy chủ, đang kết nối lại — bạn thử lại sau vài giây nhé.';
+        return 'Không gửi được, vui lòng thử lại.';
+    }
+    // Gọi hàm của hub; kết quả { ok: false } coi như lỗi mềm (chỉ hiện câu báo).
+    async function call() {
+        var res = await EtomsLive.invoke.apply(null, arguments);
+        if (res && res.ok === false) { var e = new Error(res.message || 'Không gửi được, vui lòng thử lại.'); e.soft = true; throw e; }
+        return res;
     }
     function timeText(at) {
         var d = Ui.parseUtc(at);
@@ -38,7 +50,7 @@ window.StreamChat = (function () {
             '<div class="sc-foot"></div></section>';
         var list = root.querySelector('.sc-list'), foot = root.querySelector('.sc-foot'), newBtn = root.querySelector('.sc-new');
         var countEl = root.querySelector('.sc-gifts-count b');
-        var state = { canModerate: false, ids: {} };
+        var state = { canModerate: false, ids: {}, chatGap: 2000, giftGap: 3000 };
 
         function nearBottom() { return list.scrollHeight - list.scrollTop - list.clientHeight < 60; }
         function toBottom() { list.scrollTop = list.scrollHeight; newBtn.hidden = true; }
@@ -100,24 +112,36 @@ window.StreamChat = (function () {
             var text = input.value.trim();
             if (!text) return;
             var btn = foot.querySelector('.sc-form button');
+            if (btn.disabled) return;
             btn.disabled = true;
-            try { await EtomsLive.invoke('SendStreamChat', livestreamId, text); input.value = ''; showErr(''); }
+            var wait = 0;
+            try { await call('SendStreamChat', livestreamId, text); input.value = ''; showErr(''); wait = state.chatGap; }
             catch (err) { showErr(serverMessage(err)); }
-            finally { btn.disabled = false; input.focus(); }
+            finally { setTimeout(function () { btn.disabled = false; }, wait); input.focus(); }
         });
         foot.addEventListener('click', async function (e) {
             var g = e.target.closest('[data-gift]');
-            if (!g) return;
-            g.disabled = true;
-            try { await EtomsLive.invoke('SendStreamGift', livestreamId, g.dataset.gift); showErr(''); }
+            if (!g || g.disabled) return;
+            // Khóa cả hàng quà đúng bằng khoảng chờ của máy chủ (3 giây) — bấm liên tục không gửi thêm, không báo lỗi.
+            var bar = foot.querySelectorAll('[data-gift]');
+            bar.forEach(function (b) { b.disabled = true; });
+            var giftBar = foot.querySelector('.sc-giftbar');
+            if (giftBar) giftBar.classList.add('cooling');
+            var wait = 1000;
+            try { await call('SendStreamGift', livestreamId, g.dataset.gift); showErr(''); wait = state.giftGap; }
             catch (err) { showErr(serverMessage(err)); }
-            finally { setTimeout(function () { g.disabled = false; }, 800); }
+            finally {
+                setTimeout(function () {
+                    foot.querySelectorAll('[data-gift]').forEach(function (b) { b.disabled = false; });
+                    var gb = foot.querySelector('.sc-giftbar'); if (gb) gb.classList.remove('cooling');
+                }, wait);
+            }
         });
         list.addEventListener('click', async function (e) {
             var d = e.target.closest('[data-del]');
             if (!d) return;
             if (!(await window.etomsConfirm('Gỡ bình luận này khỏi khung bình luận?', { title: 'Gỡ bình luận', okText: 'Gỡ' }))) return;
-            try { await EtomsLive.invoke('DeleteStreamChat', livestreamId, Number(d.dataset.del)); }
+            try { await call('DeleteStreamChat', livestreamId, Number(d.dataset.del)); }
             catch (err) { window.etomsAlert(serverMessage(err), { title: 'Không gỡ được' }); }
         });
 
@@ -125,8 +149,10 @@ window.StreamChat = (function () {
             id: livestreamId,
             join: async function () {
                 try {
-                    var info = await EtomsLive.invoke('JoinStream', livestreamId);
+                    var info = await call('JoinStream', livestreamId);
                     if (current !== api) return;
+                    state.chatGap = info.chatGapMs || 2000;
+                    state.giftGap = info.giftGapMs || 3000;
                     state.canModerate = !!info.canModerate;
                     state.ids = {};
                     countEl.textContent = info.giftCount || 0;

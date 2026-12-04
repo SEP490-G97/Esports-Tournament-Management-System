@@ -2561,3 +2561,4 @@ button.sponsor-card { font: inherit; cursor: pointer; }
 @keyframes scFloat { 0% { transform: translateY(0) scale(.6); opacity: 0; } 15% { opacity: 1; } 100% { transform: translateY(-260px) scale(1.25); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .sc-float { animation-duration: .01s; } }
 .match-stream-chat .stream-chat { max-height: 440px; min-height: 300px; height: auto; background: var(--panel-2); }
+.sc-giftbar.cooling .sc-giftbtn { opacity: .45; }   /* đang chờ 3 giây giữa 2 lần tặng quà */
