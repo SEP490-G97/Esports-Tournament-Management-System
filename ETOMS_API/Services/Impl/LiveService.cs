@@ -60,6 +60,9 @@ public class LiveService : ILiveService
         var lastNo = games.Count == 0 ? 0 : games.Max(g => g.GameNo);
         if (gameNo > lastNo + 1)
             return Result<MatchLiveDto>.FieldFailure("GameNo", $"Hãy nhập ván {lastNo + 1} trước khi nhập ván {gameNo}.");
+        // Góp ý 04/12: đã nhập ván sau thì ván trước đã chốt, không sửa lại được (chỉ ván cuối cùng còn sửa / xóa được khi nhập nhầm).
+        if (gameNo < lastNo)
+            return Result<MatchLiveDto>.FieldFailure("GameNo", $"Ván {gameNo} đã chốt vì đã có tỉ số ván {lastNo}. Chỉ sửa được ván cuối cùng (ván {lastNo}).");
 
         // Mô phỏng danh sách sau khi lưu để chặn ván thừa: loạt BO đã phân định thì không còn ván sau.
         var simulated = games.Where(g => g.GameNo != gameNo)

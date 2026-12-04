@@ -48,7 +48,8 @@
     function editorHtml(d) {
         if (!d.canEdit) return '';
         if (!d.isScoringOpen) return '<div class="pending-banner mt-3 mb-0">' + esc(d.scoringClosedReason) + '</div>';
-        var options = d.games.map(function (g) { return g.gameNo; });
+        // Đã nhập ván sau thì ván trước đã chốt (góp ý 04/12): chỉ còn ván cuối cùng (sửa khi nhập nhầm) và ván mới.
+        var options = d.games.length ? [d.games[d.games.length - 1].gameNo] : [];
         if (d.nextGameNo) options.push(d.nextGameNo);
         if (!options.length) return '';
         var selected = d.nextGameNo || options[options.length - 1];
@@ -57,7 +58,9 @@
             '<div class="live-form-grid">' +
             '<div class="field"><label for="lf-game">Ván</label><select id="lf-game" name="GameNo" class="select">' +
             options.map(function (n) { return '<option value="' + n + '"' + (n === selected ? ' selected' : '') + '>Ván ' + n + (n === d.nextGameNo ? ' (mới)' : '') + '</option>'; }).join('') +
-            '</select><span class="field-error" data-field-error="GameNo"></span></div>' +
+            '</select><span class="field-error" data-field-error="GameNo"></span>' +
+            (d.games.length > 1 ? '<span class="hint">Ván 1' + (d.games.length > 2 ? '–' + (d.games.length - 1) : '') + ' đã chốt, không sửa lại được.</span>' : '') +
+            '</div>' +
             '<div class="field"><label for="lf-a">' + esc(d.teamAName) + '</label><input id="lf-a" name="ScoreA" type="number" min="0" max="999" step="1" class="input" inputmode="numeric" />' +
             '<span class="field-error" data-field-error="ScoreA"></span></div>' +
             '<div class="field"><label for="lf-b">' + esc(d.teamBName) + '</label><input id="lf-b" name="ScoreB" type="number" min="0" max="999" step="1" class="input" inputmode="numeric" />' +

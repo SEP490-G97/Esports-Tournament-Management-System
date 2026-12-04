@@ -208,10 +208,12 @@ builder.Services.AddDbContext<EtomsDbContext>((sp, options) => options
     .UseMySQL(sp.GetRequiredService<WarmConnectionLease>().Connection, my => my   // context KHÔNG sở hữu kết nối: hết request trả lại nhóm
         .UseQuerySplittingBehavior(QuerySplittingBehavior.SingleQuery))         // 1 câu SQL cho Include nhiều danh sách: DB ở xa, tách câu = thêm lượt đi về
     .ConfigureWarnings(w => { if (Environment.GetEnvironmentVariable("ETOMS_STRICT_EF") == "1") w.Throw(CoreEventId.FirstWithoutOrderByAndFilterWarning); })
-    .AddInterceptors(keepOpen, sp.GetRequiredService<NotificationEmailInterceptor>(),   // + email cho người bật "Nhận thông báo qua email"
+    .AddInterceptors(keepOpen, sp.GetRequiredService<DeadConnectionRetryInterceptor>(),   // kết nối chết ngầm → tự nối lại + chạy lại câu SQL (lỗi 10053 / EndOfStream, 04/12)
+        sp.GetRequiredService<NotificationEmailInterceptor>(),   // + email cho người bật "Nhận thông báo qua email"
         sp.GetRequiredService<ETOMS_API.Hubs.NotificationPushInterceptor>(),          // + đẩy thông báo mới tới trình duyệt ngay (SignalR)
         sp.GetRequiredService<ETOMS_API.Hubs.LiveChangeInterceptor>(),                // + báo mọi trang "trận / giải / đội X vừa đổi" để tự vẽ lại
         dataStamp, dataStampCmd));                                                     // + đổi dữ liệu (SaveChanges / ExecuteUpdate / SQL tay) là bỏ cache cũ
+builder.Services.AddSingleton<DeadConnectionRetryInterceptor>();
 builder.Services.AddSingleton<NotificationEmailInterceptor>();
 builder.Services.AddSingleton<ETOMS_API.Hubs.NotificationPushInterceptor>();
 builder.Services.AddSingleton<ETOMS_API.Hubs.LiveChangeInterceptor>();

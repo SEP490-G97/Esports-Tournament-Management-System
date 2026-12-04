@@ -375,7 +375,7 @@
     window.EtomsLive = {
         // topics: null = theo mã trên địa chỉ trang; hoặc mảng như ['match:*'] (mọi trận) / ['match:12', 'tournament:3'].
         // opts.whileTyping: vẫn gọi khi người dùng đang gõ (vd phòng chờ chỉ thêm tin nhắn, không đụng ô đang gõ).
-        // opts.guard: phần tử / bộ chọn chứa form — có ô đã sửa dở thì KHÔNG vẽ lại, chỉ hiện nút "Có dữ liệu mới".
+        // opts.guard: phần tử / bộ chọn chứa form — có ô đã sửa dở thì chờ, gõ xong / lưu xong mới tự vẽ lại.
         // opts.min: khoảng tối thiểu giữa 2 lần gọi (ms); mặc định 4 giây nếu nghe theo loại ('x:*'), còn lại gọi ngay.
         watch: function (topics, refresh, opts) {
             liveWatchers.push({ topics: topics, refresh: refresh, whileTyping: !!(opts && opts.whileTyping), min: opts && opts.min != null ? opts.min : null, guard: opts && opts.guard });
@@ -444,16 +444,20 @@
         var a = document.activeElement;
         return !!(a && (a.isContentEditable || (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'button' && a.type !== 'submit')));
     }
-    function showUpdateBar() {
-        if (document.getElementById('etoms-live-bar')) return;
-        var bar = document.createElement('button');
-        bar.type = 'button';
-        bar.id = 'etoms-live-bar';
-        bar.className = 'etoms-live-bar';
-        bar.textContent = 'Có dữ liệu mới — bấm để cập nhật';
-        bar.addEventListener('click', function () { location.reload(); });
-        document.body.appendChild(bar);
+    // Không có nút "Có dữ liệu mới" (góp ý 04/12: "như chat — có là tự lên"). Lúc không vẽ lại được ngay (đang gõ, form
+    // đang điền dở) thì CHỜ rồi tự cập nhật; hỏi lại mỗi 2 giây.
+    var waitTimer = null;
+    function retryLater(got) {
+        liveQueue = got.concat(liveQueue);
+        clearTimeout(waitTimer);
+        waitTimer = setTimeout(flushLive, 2000);
     }
+    // Form đang điền dở = có gõ SAU lần lưu thành công gần nhất (form gửi bằng JS không phát sự kiện submit).
+    var lastInputAt = 0;
+    var lastForm = null;
+    function typedSinceSave() { return lastInputAt > ((Api.lastWriteAt && Api.lastWriteAt()) || 0); }
+    // Form vừa gõ còn khác giá trị ban đầu (chưa gửi, chưa xóa) — tải lại / vẽ lại sẽ mất chữ.
+    function formDirtyNow() { return formDirty && typedSinceSave() && !!lastForm && document.contains(lastForm) && formDirtyIn(lastForm); }
     var liveQueue = [], liveTimer = null, livePendingHidden = false;
     // Ô nhập trong vùng này đã bị sửa so với lúc vẽ (so với defaultValue) — vẽ lại sẽ mất chữ đang nhập.
     function formDirtyIn(root) {
@@ -468,7 +472,7 @@
         });
     }
     function runWatcher(w, got) {
-        if (w.guard && formDirtyIn(w.guard)) { showUpdateBar(); return; }   // đang nhập dở form trong trang: để người dùng tự bấm cập nhật
+        if (w.guard && typedSinceSave() && formDirtyIn(w.guard)) { retryLater(got); return; }   // đang điền dở form trong vùng: chờ xong rồi tự cập nhật
         if (!w.whileTyping && (focusEditing() || !!document.querySelector('.modal.show'))) {
             liveQueue = got.concat(liveQueue); clearTimeout(liveTimer); liveTimer = setTimeout(flushLive, 1500); return;
         }
@@ -515,11 +519,14 @@
         if (handled || !mine.length || !topicHit(mine, got)) return;
         // Chính tab này vừa lưu: trang đã tự vẽ lại sau thao tác, không tải lại (khỏi mất dòng "Đã lưu").
         if (Api.lastWriteAt && Date.now() - Api.lastWriteAt() < 3000) return;
-        if (typing || formDirty) { showUpdateBar(); return; }
-        // Chống tải lại dồn dập (vd nhiều người thao tác liên tục): mỗi trang tự tải lại tối đa 1 lần / 15 giây, lần sau hiện nút.
+        // Đang gõ / form điền dở: tải lại sẽ mất chữ → chờ (không hiện nút), xong là tự tải lại.
+        if (typing || formDirtyNow()) { retryLater(got); return; }
+        // Chống tải lại dồn dập (nhiều người thao tác liên tục): mỗi trang tự tải lại tối đa 1 lần / 15 giây — lần sau CHỜ đủ 15 giây rồi tự tải.
         var lastAuto = 0;
         try { lastAuto = Number(sessionStorage.getItem("etoms-live-reload:" + location.pathname + location.search)) || 0; } catch (e) { }
-        if (Date.now() - lastAuto < 15000) { showUpdateBar(); return; }
+        if (Date.now() - lastAuto < 15000) {
+            liveQueue = got.concat(liveQueue); clearTimeout(waitTimer); waitTimer = setTimeout(flushLive, 15000 - (Date.now() - lastAuto) + 50); return;
+        }
         try {
             sessionStorage.setItem("etoms-live-reload:" + location.pathname + location.search, String(Date.now()));
             sessionStorage.setItem("etoms-live-scroll", JSON.stringify({ u: location.pathname + location.search, y: window.scrollY }));
@@ -540,7 +547,7 @@
     }
     function initLiveUpdates() {
         restoreLiveScroll();
-        document.addEventListener('input', function (e) { if (e.target && e.target.closest && e.target.closest('form')) formDirty = true; }, true);
+        document.addEventListener('input', function (e) { lastInputAt = Date.now(); var f = e.target && e.target.closest && e.target.closest('form'); if (f) { formDirty = true; lastForm = f; } }, true);
         document.addEventListener('submit', function () { formDirty = false; }, true);
         document.addEventListener('visibilitychange', function () {
             if (!document.hidden && livePendingHidden) { livePendingHidden = false; flushLive(); }

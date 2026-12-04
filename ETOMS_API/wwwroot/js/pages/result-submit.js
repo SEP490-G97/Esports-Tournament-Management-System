@@ -108,12 +108,18 @@
         if (!matchId) { root.innerHTML = '<div class="card-etoms"><div class="empty"><h3>Thiếu mã trận</h3></div></div>'; return; }
         var me = await Ui.requireAuth();
         if (!me) return;
-        try {
-            var page = await Api.get('/api/matches/' + matchId + '/result/submission');
-            render(page);
-        } catch (err) {
-            if (err.status === 404) root.innerHTML = '<div class="card-etoms"><div class="empty"><h3>Không tìm thấy trận đấu</h3></div></div>';
-            else root.innerHTML = '<div class="card-etoms"><div class="empty"><h3>Có lỗi xảy ra</h3><p>' + Ui.escapeHtml(err.message) + '</p></div></div>';
+        // quiet: làm mới ngầm khi dữ liệu đổi ở nơi khác (thời gian thực 04/12) — lỗi thoáng qua thì giữ nội dung đang hiện.
+        async function load(quiet) {
+            try {
+                var page = await Api.get('/api/matches/' + matchId + '/result/submission');
+                render(page);
+            } catch (err) {
+                if (quiet && err.status !== 403 && err.status !== 404) return;
+                if (err.status === 404) root.innerHTML = '<div class="card-etoms"><div class="empty"><h3>Không tìm thấy trận đấu</h3></div></div>';
+                else root.innerHTML = '<div class="card-etoms"><div class="empty"><h3>Có lỗi xảy ra</h3><p>' + Ui.escapeHtml(err.message) + '</p></div></div>';
+            }
         }
+        await load();
+        if (window.EtomsLive) EtomsLive.watch(null, function () { return load(true); }, { guard: '#submit-root' });
     });
 })();
