@@ -106,6 +106,7 @@ public class BracketViewService : IBracketViewService
         var version = new StringBuilder();
         // Loại kép: 3 khối Nhánh thắng / Nhánh thua / Chung kết tổng (StageNo 1/2/3), nhãn và ô chờ theo DoubleElimination.
         var de = DoubleElimination.IsDoubleElimination(t.Format) ? new DoubleElimination.Layout(knockout) : null;
+        dto.IsDoubleElimination = de is not null;
 
         foreach (var stage in knockout.GroupBy(n => n.StageNo).OrderBy(g => g.Key))
         {
@@ -134,9 +135,8 @@ public class BracketViewService : IBracketViewService
                     if (feeder is not { } f) return new BracketSlotDto { Name = "Chưa xác định" };
                     if (!f.Loser && f.From.IsBye && f.From.SeedTeamId is int byeTeam)
                         return new BracketSlotDto { TeamId = byeTeam, Name = teams.TryGetValue(byeTeam, out var bn) ? bn : "Đội #" + byeTeam };
-                    // Cùng khối thì nhãn ngắn ("Thắng Bán kết · Trận 1"), khác khối ghi đủ tên nhánh.
-                    var from = f.From.StageNo == n.StageNo ? de.ShortMatchLabel(f.From) : de.MatchLabel(f.From);
-                    return new BracketSlotDto { Name = (f.Loser ? "Thua " : "Thắng ") + from };
+                    // Nhãn ngắn ("Thua Tứ kết · Trận 2", "Vô địch nhánh thua") — góp ý 08/12: nhãn dài bị cắt chữ.
+                    return new BracketSlotDto { Name = de.SourceLabel(f.From, f.Loser) };
                 }
                 var child = Children(n).ElementAtOrDefault(side);
                 if (child is null) return new BracketSlotDto { Name = "Chưa xác định" };
@@ -161,7 +161,7 @@ public class BracketViewService : IBracketViewService
                 {
                     NodeId = n.BracketNodeId,
                     // Loại kép: đường nối sang khối khác (chung kết nhánh thắng/thua -> chung kết tổng) không vẽ,
-                    // ô chờ đã ghi "Thắng Chung kết nhánh thắng"...
+                    // ô chờ ghi "Vô địch nhánh thắng"...; sơ đồ (tournament-bracket.js) tự vẽ nối sang chung kết tổng.
                     ParentNodeId = de is not null && !stageNodes.Any(x => x.BracketNodeId == n.ParentNodeId) ? null : n.ParentNodeId,
                     RoundNo = n.RoundNo ?? 0,
                     Position = n.PositionInRound ?? 0,

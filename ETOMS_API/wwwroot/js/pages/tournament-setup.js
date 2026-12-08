@@ -107,7 +107,12 @@ document.addEventListener('DOMContentLoaded', async function () {
         var name = document.getElementById('tName').value.trim();
         var gameId = parseInt(document.getElementById('tGameId').value, 10);
         var selectedFormat = formatSelect.value;
-        if (name.length < 3 || name.length > 200) return showError('Tên giải đấu phải từ 3 đến 200 ký tự.');
+        if (name.length < 3 || name.length > 200) {
+            // Lỗi hiện ngay dưới ô (trước đây trình duyệt tự chặn bằng minlength, không hiện câu báo nào — góp ý 08/12).
+            Ui.applyFieldErrors(step1Form, { Name: 'Tên giải đấu phải từ 3 đến 200 ký tự (hiện có ' + name.length + ' ký tự).' });
+            document.getElementById('tName').focus();
+            return showError('Tên giải đấu phải từ 3 đến 200 ký tự.');
+        }
         if (!gameId) return showError('Vui lòng chọn tựa game thi đấu.');
 
         var groupCount = null, advancing = null;

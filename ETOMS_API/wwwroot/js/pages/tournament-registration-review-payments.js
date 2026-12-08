@@ -32,7 +32,11 @@
                 return;
             }
 
-            var paymentControls = item.paymentStatus !== 'REFUNDED'
+            // Góp ý 08/12: đơn đã duyệt (lệ phí đã xác nhận) thì ẩn ô ghi chú đối soát + 2 nút ghi nhận. Chỉ còn đối soát khi đơn đang
+            // chờ duyệt / danh sách chờ, hoặc đã duyệt nhưng lệ phí chưa xác nhận. Cùng luật với máy chủ (VerifyPaymentAsync).
+            var canReconcile = item.paymentStatus !== 'REFUNDED' &&
+                (item.status === 'PENDING' || item.status === 'WAITLISTED' || (item.status === 'APPROVED' && item.paymentStatus !== 'CONFIRMED'));
+            var paymentControls = canReconcile
                 ? '<div class="field mt-3"><label for="payment-note-' + item.registrationId + '">Ghi chú đối soát</label>' +
                     '<input id="payment-note-' + item.registrationId + '" class="input" maxlength="500" />' +
                     '<div class="btn-row mt-2"><button type="button" class="btn btn-ghost" data-payment-status="CONFIRMED" data-registration-id="' +
