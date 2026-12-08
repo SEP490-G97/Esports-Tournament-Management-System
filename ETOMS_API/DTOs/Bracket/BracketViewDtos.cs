@@ -49,6 +49,8 @@ public class BracketNodeViewDto
 {
     public int NodeId { get; set; }
     public int? ParentNodeId { get; set; }
+    // Loại kép: trận nhánh thắng -> ô nhánh thua nhận đội thua (trang tô sáng ô đó khi rê chuột).
+    public int? LoserToNodeId { get; set; }
     public int RoundNo { get; set; }
     public int Position { get; set; }
     public string Label { get; set; } = string.Empty;
