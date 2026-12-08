@@ -71,7 +71,13 @@
         var positions = {};
         var offsetY = 0, width = 0;
         var titles = [];
+        // Loại kép (góp ý 08/12): Chung kết tổng không xếp thành khối riêng ở dưới cùng bên trái nữa mà đặt BÊN PHẢI,
+        // giữa chung kết nhánh thắng và chung kết nhánh thua, có đường nối từ hai trận đó.
+        var grand = board.isDoubleElimination
+            ? board.stages.filter(function (s) { return s.stageNo === 3 && s.nodes.length; })[0] || null : null;
+        var stageRoots = [];
         board.stages.forEach(function (stage) {
+            if (stage === grand) return;
             var byId = {}, children = {};
             stage.nodes.forEach(function (n) { byId[n.nodeId] = n; });
             stage.nodes.forEach(function (n) {
@@ -100,29 +106,49 @@
                 return y;
             }
             roots.forEach(function (r) { if (r.isThirdPlace) leaf += 0.6; place(r); });
+            if (roots.length) stageRoots.push(roots[0]);   // trận cuối của khối (vòng lớn nhất, xếp đầu)
             titles.push({ text: stage.label, y: offsetY, rounds: stage.rounds.map(function (r) { return { label: r.label, x: (r.roundNo - minRound) * (W + COL_GAP) }; }) });
             width = Math.max(width, (maxRound - minRound + 1) * (W + COL_GAP) - COL_GAP);
             offsetY = top + leaf * (H + ROW_GAP) - ROW_GAP + STAGE_GAP;
         });
-        return { nodes: positions, width: width, height: Math.max(0, offsetY - STAGE_GAP), titles: titles };
+        var links = [];   // đường nối khác khối: chung kết nhánh thắng / nhánh thua -> chung kết tổng
+        if (grand) {
+            var gx = width + COL_GAP;
+            var ys = stageRoots.map(function (r) { return positions[r.nodeId].y; });
+            var gy = ys.length ? (Math.min.apply(null, ys) + Math.max.apply(null, ys)) / 2 : TITLE_H;
+            grand.nodes.slice().sort(function (a, b) { return a.position - b.position; }).forEach(function (n, i) {
+                positions[n.nodeId] = { x: gx, y: gy + i * (H + ROW_GAP), node: n, stage: grand };
+                if (i === 0) stageRoots.forEach(function (r) { links.push({ from: r.nodeId, to: n.nodeId }); });
+            });
+            titles.push({ text: grand.label, y: gy - 26, x: gx, rounds: [] });
+            width = gx + W;
+        }
+        return { nodes: positions, width: width, height: Math.max(0, offsetY - STAGE_GAP), titles: titles, links: links };
     }
 
     function treeHtml() {
         layout = computeLayout();
         var paths = '';
-        Object.keys(layout.nodes).forEach(function (id) {
-            var p = layout.nodes[id];
-            var parent = p.node.parentNodeId && layout.nodes[p.node.parentNodeId];
-            if (!parent) return;
-            var x1 = p.x + W, y1 = p.y + H / 2, x2 = parent.x, y2 = parent.y + H / 2, mid = x1 + COL_GAP / 2;
+        function link(p, parent, mid) {
+            var x1 = p.x + W, y1 = p.y + H / 2, x2 = parent.x, y2 = parent.y + H / 2;
             var hl = state.team !== null && hasTeam(p.node, state.team) && hasTeam(parent.node, state.team);
             var dim = (state.team !== null && !hl) || (state.round !== 'all' && !(inRound(p.stage, p.node) || inRound(parent.stage, parent.node)));
             // Đường đi tiếp của đội thắng (ô con đã có người thắng) được tô màu.
             var adv = !!p.node.winnerTeamId && !p.node.isBye;
             paths += '<path class="' + (hl ? 'hl' : dim ? 'dim' : adv ? 'adv' : '') + '" d="M' + x1 + ' ' + y1 + ' H' + mid + ' V' + y2 + ' H' + x2 + '" />';
+        }
+        Object.keys(layout.nodes).forEach(function (id) {
+            var p = layout.nodes[id];
+            var parent = p.node.parentNodeId && layout.nodes[p.node.parentNodeId];
+            if (parent) link(p, parent, p.x + W + COL_GAP / 2);
+        });
+        // Loại kép: hai chung kết nhánh nối sang chung kết tổng (rẽ ở sát cột chung kết tổng vì hai trận khác cột).
+        layout.links.forEach(function (l) {
+            var p = layout.nodes[l.from], parent = layout.nodes[l.to];
+            if (p && parent) link(p, parent, parent.x - COL_GAP / 2);
         });
         var titles = layout.titles.map(function (t) {
-            return '<div class="bk-stage-title" style="top:' + t.y + 'px">' + esc(t.text) + '</div>' +
+            return '<div class="bk-stage-title" style="top:' + t.y + 'px' + (t.x ? ';left:' + t.x + 'px' : '') + '">' + esc(t.text) + '</div>' +
                 t.rounds.map(function (r) { return '<div class="bk-round-title" style="top:' + (t.y + 20) + 'px;left:' + r.x + 'px">' + esc(r.label) + '</div>'; }).join('');
         }).join('');
         var boxes = Object.keys(layout.nodes).map(function (id) {

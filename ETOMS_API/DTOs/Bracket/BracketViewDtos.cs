@@ -20,6 +20,8 @@ public class BracketViewDto
     public List<ParticipantTeamDto> ParticipantTeams { get; set; } = new();
     public int MaxTeams { get; set; }
     public bool HasGroupStage { get; set; }
+    // Loại kép: sơ đồ đặt Chung kết tổng bên phải, nối từ chung kết nhánh thắng và chung kết nhánh thua.
+    public bool IsDoubleElimination { get; set; }
     // Giải đang diễn ra thì trang tự làm mới.
     public bool IsLive { get; set; }
     // Đổi khi có trận đổi đội, giờ, tỷ số hoặc trạng thái; trang so để biết có cần vẽ lại.

@@ -31,6 +31,9 @@ public class TournamentCloneService : ITournamentCloneService
         var name = request.Name.Trim();
         if (name.Length == 0)
             return Result<int>.FieldFailure(nameof(request.Name), "Vui lòng nhập đầy đủ thông tin bắt buộc.");
+        // Cùng luật với tạo giải (TournamentSetupService): 3–200 ký tự.
+        if (name.Length < 3)
+            return Result<int>.FieldFailure(nameof(request.Name), "Tên giải đấu phải từ 3 đến 200 ký tự.");
 
         var regOpen = request.RegOpenAt!.Value.ToUniversalTime();
         var regClose = request.RegCloseAt!.Value.ToUniversalTime();

@@ -44,6 +44,7 @@ public class TournamentSettingsValues
 
     // Thiết lập đội đã đăng ký theo (SETUP)
     [Required(ErrorMessage = "Vui lòng nhập tên giải.")]
+    [MinLength(3, ErrorMessage = "Tên giải đấu phải từ 3 đến 200 ký tự.")]
     [MaxLength(200, ErrorMessage = "Tên giải tối đa 200 ký tự.")]
     public string Name { get; set; } = string.Empty;
     [Range(1, int.MaxValue, ErrorMessage = "Vui lòng chọn tựa game.")]

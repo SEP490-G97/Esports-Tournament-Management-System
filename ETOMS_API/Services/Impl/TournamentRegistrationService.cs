@@ -729,6 +729,14 @@ public sealed class TournamentRegistrationService : ITournamentRegistrationServi
         {
             return Result.Failure<RegistrationResponse>("Không thể đối soát thanh toán cho giải không thu lệ phí.", StatusCodes.Status409Conflict);
         }
+        // Góp ý 08/12: chỉ đối soát khi đơn đang chờ duyệt / danh sách chờ, hoặc đã duyệt mà lệ phí chưa xác nhận.
+        if (!(registration.Status is "PENDING" or "WAITLISTED"
+              || (registration.Status == "APPROVED" && registration.PaymentStatus != "CONFIRMED")))
+        {
+            return Result.Failure<RegistrationResponse>(registration.Status == "APPROVED"
+                ? "Đơn đã duyệt và lệ phí đã xác nhận, không đối soát lại được."
+                : "Đơn này không còn ở trạng thái đối soát lệ phí.", StatusCodes.Status409Conflict);
+        }
 
         var status = request.Status.Trim().ToUpperInvariant();
         if (status is not ("UNPAID" or "CONFIRMED"))

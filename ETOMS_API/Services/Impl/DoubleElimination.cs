@@ -95,7 +95,8 @@ public static class DoubleElimination
         // Đội thua của trận nhánh thắng rơi xuống đâu ở nhánh thua (null: thua ở nhánh thua/chung kết tổng là bị loại).
         public Slot? LoserTo(BracketNode n)
         {
-            if (n.StageNo != WinnersStage || WinnersRounds < 2) return null;
+            // Trận miễn đấu không có đội thua (góp ý 08/12: ô chờ nhánh thua từng ghi nhầm "Thua" trận miễn vòng 1).
+            if (n.StageNo != WinnersStage || WinnersRounds < 2 || n.IsBye) return null;
             int r = n.RoundNo ?? 0, p = n.PositionInRound ?? 0;
             if (r == 1)
             {
@@ -159,6 +160,17 @@ public static class DoubleElimination
         {
             var round = ShortRoundLabel(n.StageNo, n.RoundNo ?? 0);
             return ManyInRound(n) ? $"{round} · Trận {n.PositionInRound}" : round;
+        }
+
+        // Tên ô chờ trên sơ đồ (góp ý 08/12): ngắn để không bị cắt chữ trong ô trận. Nhánh thua chỉ nhận ĐỘI THUA từ nhánh thắng
+        // nên "Thua Tứ kết · Trận 2" đủ rõ; chung kết tổng ghi "Vô địch nhánh thắng / nhánh thua".
+        public string SourceLabel(BracketNode from, bool loser)
+        {
+            var prefix = loser ? "Thua " : "Thắng ";
+            if (!loser && GrandFinal is { } gf && WinnerTo(from)?.Node == gf)
+                return from.StageNo == WinnersStage ? "Vô địch nhánh thắng" : "Vô địch nhánh thua";
+            if (from.StageNo == WinnersStage && (from.RoundNo ?? 0) == WinnersRounds) return prefix + "Chung kết nhánh thắng";
+            return prefix + ShortMatchLabel(from);
         }
 
         private bool ManyInRound(BracketNode n) => _map.Keys.Count(k => k.Stage == n.StageNo && k.Round == (n.RoundNo ?? 0)) > 1;
