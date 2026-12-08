@@ -150,8 +150,9 @@ public static class DoubleElimination
         // Nhãn ngắn khi đã nằm trong khối của nhánh (tiêu đề khối đã ghi "Nhánh thắng"/"Nhánh thua").
         public string ShortRoundLabel(int stage, int round) => stage switch
         {
+            WinnersStage when round == WinnersRounds => "Chung kết nhánh thắng",
             WinnersStage => BracketLabels.KnockoutRound(WinnersRounds, round),
-            LosersStage when round == LosersRounds => "Chung kết",
+            LosersStage when round == LosersRounds => "Chung kết nhánh thua",
             LosersStage => "Vòng " + round,
             _ => "Chung kết tổng"
         };
@@ -169,7 +170,6 @@ public static class DoubleElimination
             var prefix = loser ? "Thua " : "Thắng ";
             if (!loser && GrandFinal is { } gf && WinnerTo(from)?.Node == gf)
                 return from.StageNo == WinnersStage ? "Vô địch nhánh thắng" : "Vô địch nhánh thua";
-            if (from.StageNo == WinnersStage && (from.RoundNo ?? 0) == WinnersRounds) return prefix + "Chung kết nhánh thắng";
             return prefix + ShortMatchLabel(from);
         }
 

@@ -163,6 +163,7 @@ public class BracketViewService : IBracketViewService
                     // Loại kép: đường nối sang khối khác (chung kết nhánh thắng/thua -> chung kết tổng) không vẽ,
                     // ô chờ ghi "Vô địch nhánh thắng"...; sơ đồ (tournament-bracket.js) tự vẽ nối sang chung kết tổng.
                     ParentNodeId = de is not null && !stageNodes.Any(x => x.BracketNodeId == n.ParentNodeId) ? null : n.ParentNodeId,
+                    LoserToNodeId = de?.LoserTo(n)?.Node.BracketNodeId,
                     RoundNo = n.RoundNo ?? 0,
                     Position = n.PositionInRound ?? 0,
                     Label = Label(n),

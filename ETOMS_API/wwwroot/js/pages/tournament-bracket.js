@@ -66,6 +66,45 @@
             '<span class="nm" title="' + esc(slot.name) + '">' + esc(slot.name) + '</span><span class="sc">' + (score === null || score === undefined ? '' : score) + '</span></button>';
     }
 
+    // Loại kép: ô chờ đội thua rơi từ nhánh thắng ("Thua Bán kết · Trận 1") tô cam, có mũi tên.
+    function dropCls(slot) {
+        return board.isDoubleElimination && !slot.teamId && /^Thua /.test(slot.name || '') ? ' drop' : '';
+    }
+
+    // Rê chuột lên một trận Loại kép: tô sáng trận nhận đội thua (hoặc các trận đổ đội thua vào trận này) và vẽ
+    // đường nét đứt nối hai trận, để thấy đội thua ở nhánh thắng rơi xuống ô nào của nhánh thua (góp ý 08/12).
+    function wireDropHover() {
+        var canvas = document.getElementById('bk-canvas');
+        if (!canvas || !board.isDoubleElimination) return;
+        var svg = canvas.querySelector('.bk-lines');
+        function clear() {
+            canvas.querySelectorAll('.bk-match.drop-link').forEach(function (el) { el.classList.remove('drop-link'); });
+            svg.querySelectorAll('path.drop').forEach(function (el) { el.remove(); });
+        }
+        function curve(fromId, toId) {
+            var s = layout.nodes[fromId], t = layout.nodes[toId];
+            if (!s || !t) return;
+            var sx = s.x + W / 2, sy = s.y + H, tx = t.x + W / 2, ty = t.y, my = (sy + ty) / 2;
+            var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+            path.setAttribute('class', 'drop');
+            path.setAttribute('d', 'M' + sx + ' ' + sy + ' C' + sx + ' ' + my + ' ' + tx + ' ' + my + ' ' + tx + ' ' + ty);
+            svg.appendChild(path);
+            [fromId, toId].forEach(function (id) {
+                var el = canvas.querySelector('.bk-match[data-node="' + id + '"]');
+                if (el) el.classList.add('drop-link');
+            });
+        }
+        canvas.querySelectorAll('.bk-match[data-node]').forEach(function (card) {
+            card.addEventListener('mouseenter', function () {
+                clear();
+                var id = card.dataset.node;
+                if (card.dataset.loserTo) curve(id, card.dataset.loserTo);
+                canvas.querySelectorAll('.bk-match[data-loser-to="' + id + '"]').forEach(function (src) { curve(src.dataset.node, id); });
+            });
+            card.addEventListener('mouseleave', clear);
+        });
+    }
+
     // ===== Sơ đồ cây (BRK-10) =====
     function computeLayout() {
         var positions = {};
@@ -157,9 +196,9 @@
                 (decided(n) ? ' done' : n.status === 'LIVE' ? ' live' : '');
             if (state.team !== null) cls += hasTeam(n, state.team) ? ' hl' : ' dim';
             else if (!inRound(p.stage, n)) cls += ' dim';
-            return '<div class="' + cls + '" data-node="' + n.nodeId + '" style="left:' + p.x + 'px;top:' + p.y + 'px">' +
+            return '<div class="' + cls + '" data-node="' + n.nodeId + '"' + (n.loserToNodeId ? ' data-loser-to="' + n.loserToNodeId + '"' : '') + ' style="left:' + p.x + 'px;top:' + p.y + 'px">' +
                 '<button type="button" class="bk-head" data-detail="' + n.nodeId + '" title="Xem chi tiết ' + esc(n.label) + '">' + esc(headText(n)) + '</button>' +
-                teamRow(n, n.teamA, n.isBye ? null : n.scoreA) + teamRow(n, n.teamB, n.isBye ? null : n.scoreB) + '</div>';
+                teamRow(n, n.teamA, n.isBye ? null : n.scoreA, dropCls(n.teamA)) + teamRow(n, n.teamB, n.isBye ? null : n.scoreB, dropCls(n.teamB)) + '</div>';
         }).join('');
         return '<div class="bk-viewport" id="bk-viewport" tabindex="0" aria-label="Sơ đồ nhánh đấu. Kéo hoặc dùng phím mũi tên để di chuyển, phím cộng trừ để phóng to thu nhỏ.">' +
             '<div class="bk-canvas" id="bk-canvas" style="width:' + layout.width + 'px;height:' + layout.height + 'px">' +
@@ -447,6 +486,10 @@
         if (b.stages.some(function (s) { return s.isProjected; }))
             notice += '<div class="hint mb-2">Giải đang ở vòng bảng. Sơ đồ dưới là nhánh loại trực tiếp <strong>dự kiến</strong> theo thứ hạng ' +
                 '(Nhất bảng A gặp Nhì bảng B…); tên đội thật được điền khi vòng bảng kết thúc.</div>';
+        if (b.isDoubleElimination && state.mode === 'tree')
+            notice += '<div class="hint mb-2 bk-de-legend">Loại kép: thua ở <strong>nhánh thắng</strong> thì rơi xuống <strong>nhánh thua</strong> ' +
+                '(ô chữ cam <span class="drop-sample">↓ Thua …</span>); thua ở nhánh thua là bị loại. Vô địch hai nhánh gặp nhau ở <strong>Chung kết tổng</strong>. ' +
+                'Rê chuột lên một trận để xem đội thua của trận đó rơi xuống ô nào.</div>';
         document.getElementById('bracket-root').innerHTML = notice + updated + toolbarHtml() + journeyHtml() + detailHtml() +
             (state.mode === 'tree' ? treeHtml() : listHtml()) + groupsHtml();
         wire();
@@ -505,6 +548,7 @@
         var closeDetail = document.getElementById('close-detail');
         if (closeDetail) closeDetail.addEventListener('click', function () { state.detail = null; render(); });
         if (state.mode === 'tree') {
+            wireDropHover();
             document.getElementById('zoom-in').addEventListener('click', function () { var vp = document.getElementById('bk-viewport'); zoomAt(1.2, vp.clientWidth / 2, vp.clientHeight / 2); });
             document.getElementById('zoom-out').addEventListener('click', function () { var vp = document.getElementById('bk-viewport'); zoomAt(1 / 1.2, vp.clientWidth / 2, vp.clientHeight / 2); });
             document.getElementById('zoom-fit').addEventListener('click', function () { fitTo(null); });
