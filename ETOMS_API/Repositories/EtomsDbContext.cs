@@ -750,7 +750,9 @@ public partial class EtomsDbContext : DbContext
                 .HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.Property(e => e.IssuedByAccountId).HasColumnName("IssuedByAccountID");
             entity.Property(e => e.MatchId).HasColumnName("MatchID");
-            entity.Property(e => e.Points).HasDefaultValue(1);
+            // ValueGeneratedNever: luôn ghi đúng số code gán, kể cả 0 (dòng hủy, cảnh cáo 0 điểm, tước quyền);
+            // thiếu nó EF bỏ cột khi giá trị là 0 và MySQL điền DEFAULT 1.
+            entity.Property(e => e.Points).HasDefaultValue(1).ValueGeneratedNever();
             entity.Property(e => e.Reason).HasMaxLength(1000);
             entity.Property(e => e.Severity)
                 .HasMaxLength(20)
