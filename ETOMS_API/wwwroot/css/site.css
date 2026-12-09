@@ -2562,3 +2562,20 @@ button.sponsor-card { font: inherit; cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .sc-float { animation-duration: .01s; } }
 .match-stream-chat .stream-chat { max-height: 440px; min-height: 300px; height: auto; background: var(--panel-2); }
 .sc-giftbar.cooling .sc-giftbtn { opacity: .45; }   /* đang chờ 3 giây giữa 2 lần tặng quà */
+
+/* ===== Góp ý 09/12: chữ người dùng nhập không được tràn khung =====
+   Chuỗi liền không dấu cách (vd "1111…2222…") trước đây chạy thẳng ra ngoài thẻ. break-word cho toàn trang (không đổi
+   bố cục bình thường, chỉ ngắt khi một dòng vượt khung); anywhere cho các khối chữ hay nằm trong hàng flex/lưới. */
+main, .modal, .nav-bell-menu, .dropdown-menu { overflow-wrap: break-word; }
+main :is(p, li, dd, dt, blockquote, h1, h2, h3, h4, h5, h6, label, figcaption, small,
+    .muted-copy, .item-sub, .field-hint, .hint, .section-sub, .alert, .empty, .card-etoms .body,
+    .pending-banner, .text-muted, .text-muted-2),
+.modal :is(p, li, .modal-body, .field-hint) { overflow-wrap: anywhere; }
+main :is(td, th) { overflow-wrap: break-word; }   /* bảng: giữ nguyên chữ, bảng dài thì cuộn ngang */
+main :is(.btn, button, .badge, select, option, .bk-team .nm, .bk-head) { overflow-wrap: normal; }
+pre, code { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Bộ đếm ký tự dưới ô nhập (layout.js wireCharCounters). */
+.char-count { font-size: .74rem; color: var(--muted-2); text-align: right; margin-top: 3px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.char-count.near { color: var(--warn); }
+.char-count.full { color: var(--danger); font-weight: 600; }

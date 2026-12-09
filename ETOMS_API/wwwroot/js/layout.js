@@ -60,6 +60,64 @@
         });
     }
 
+    // Góp ý 09/12: mọi ô nhập chữ có giới hạn đều hiện bộ đếm "đã nhập/tối đa" ngay dưới ô (tự gắn cả cho ô do trang vẽ sau).
+    // Bỏ qua: ô ngày giờ / số, ô tìm kiếm / mật khẩu / email, ô giới hạn ngắn (< 20) hoặc rất lớn (dữ liệu ẩn), ô ghi data-no-counter.
+    var COUNTER_SELECTOR = 'textarea[maxlength], input[maxlength]:not([type]), input[maxlength][type="text"]';
+    function counterEligible(el) {
+        if (el.dataset.charCounted || el.hasAttribute('data-no-counter') || el.readOnly) return false;
+        if (el.classList.contains('dtf-text') || el.inputMode === 'numeric') return false;
+        var max = el.maxLength;
+        return max >= 20 && max <= 50000;
+    }
+    function updateCounter(el) {
+        var c = el._charCounter;
+        if (!c) return;
+        var n = (el.value || '').length, max = el.maxLength;
+        var text = n.toLocaleString('vi-VN') + '/' + max.toLocaleString('vi-VN');
+        if (c.textContent !== text) c.textContent = text;
+        c.classList.toggle('near', n >= max * 0.9 && n < max);
+        c.classList.toggle('full', n >= max);
+    }
+    function attachCounter(el) {
+        if (!counterEligible(el)) return;
+        el.dataset.charCounted = '1';
+        var c = document.createElement('div');
+        c.className = 'char-count';
+        c.setAttribute('aria-hidden', 'true');
+        el._charCounter = c;
+        // Ô nằm trong hàng ngang (ô + nút gửi) thì đặt bộ đếm dưới cả hàng, không làm lệch hàng.
+        var parent = el.parentElement, anchor = el;
+        if (parent && parent.tagName !== 'LABEL') {
+            var cs = getComputedStyle(parent);
+            if ((cs.display.indexOf('flex') >= 0 && cs.flexDirection.indexOf('row') === 0) || cs.display.indexOf('grid') >= 0) anchor = parent;
+        }
+        anchor.insertAdjacentElement('afterend', c);
+        updateCounter(el);
+    }
+    function scanCounters(root) {
+        if (!root || !root.querySelectorAll) return;
+        if (root.matches && root.matches(COUNTER_SELECTOR)) attachCounter(root);
+        root.querySelectorAll(COUNTER_SELECTOR).forEach(attachCounter);
+    }
+    function wireCharCounters() {
+        scanCounters(document.body);
+        ['input', 'change', 'focusin'].forEach(function (ev) {
+            document.addEventListener(ev, function (e) {
+                var t = e.target;
+                if (t && !t._charCounter && t.matches && t.matches(COUNTER_SELECTOR)) attachCounter(t);   // ô được đặt maxlength sau (hộp nhập lý do)
+                if (t && t._charCounter) updateCounter(t);
+            });
+        });
+        new MutationObserver(function (list) {
+            list.forEach(function (m) { m.addedNodes.forEach(function (node) { if (node.nodeType === 1) scanCounters(node); }); });
+        }).observe(document.body, { childList: true, subtree: true });
+        // Trang điền sẵn giá trị bằng mã (form sửa) không phát sự kiện input: soát lại nhẹ mỗi giây.
+        setInterval(function () {
+            if (document.hidden) return;
+            document.querySelectorAll('[data-char-counted]').forEach(updateCounter);
+        }, 1000);
+    }
+
     function applyActiveNav() {
         var path = location.pathname.toLowerCase();
         document.querySelectorAll('#etomsNavCollapse nav a[data-nav]').forEach(function (a) {
@@ -927,6 +985,7 @@
         applyActiveNav();
         injectBackLink();
         wirePhoneInputs();
+        wireCharCounters();
         wireThemeToggle();
         wireConfirmModal();
         injectFooter();

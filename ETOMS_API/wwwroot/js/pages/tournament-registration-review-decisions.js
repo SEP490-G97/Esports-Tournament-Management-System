@@ -6,7 +6,7 @@
             if (!card) return;
             card.querySelector('.registration-decision-actions').innerHTML =
                 '<div class="field mt-3"><label for="review-reason-' + item.registrationId + '">Lý do từ chối</label>' +
-                '<input id="review-reason-' + item.registrationId + '" class="input" maxlength="500" /></div>' +
+                '<textarea id="review-reason-' + item.registrationId + '" class="input" rows="3" maxlength="500" placeholder="Bắt buộc khi từ chối. Đội sẽ thấy lý do này."></textarea></div>' +
                 '<div class="btn-row mt-2"><button type="button" class="btn btn-primary" data-decision="APPROVE" data-registration-id="' +
                 item.registrationId + '">Duyệt</button><button type="button" class="btn btn-ghost" data-decision="REJECT" data-registration-id="' +
                 item.registrationId + '">Từ chối</button></div>';
