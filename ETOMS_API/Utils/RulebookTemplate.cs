@@ -131,7 +131,7 @@ public static class RulebookTemplate
                     "Thứ tự ra sân do đội trưởng báo cho trọng tài trong khung chat trận trước giờ thi đấu, không đổi sau khi trận bắt đầu.",
                     "Thiết lập phòng: chế độ đấu giao hữu, độ khó và thời lượng hiệp theo quy định của Ban tổ chức, mỗi tuyển thủ dùng đội hình trên tài khoản của chính mình.",
                     "Ván hòa ở vòng loại trực tiếp được phân định bằng hiệp phụ và luân lưu 11 mét theo cài đặt của game.",
-                    "Mất kết nối: nếu chưa có bàn thắng thì đá lại ván; nếu đã có bàn thắng, trọng tài quyết định giữ kết quả hoặc đá lại phần còn lại.");
+                    "Mất kết nối: nếu chưa có bàn thắng thì đấu lại ván; nếu đã có bàn thắng, trọng tài quyết định giữ kết quả hoặc đấu lại phần còn lại.");
                 break;
             default:
                 Ul(html,

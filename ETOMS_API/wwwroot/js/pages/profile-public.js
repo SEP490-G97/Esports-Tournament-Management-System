@@ -33,7 +33,7 @@
             tile('Giải đã dự', s.tournamentsPlayed, s.tournamentsPlayed ? 'Đơn đăng ký được duyệt' : 'Chưa dự giải nào') +
             tile('Danh hiệu', s.championships, s.podiums ? s.podiums + ' lần vào top 3' : 'Chưa vào top 3') +
             '</section>' +
-            '<p class="pp-note">Chỉ tính trận đã có kết quả xác nhận (hai đội báo cáo khớp, trọng tài phán quyết, hoặc xử thắng/thua). Trận đang tranh chấp hay chưa đá không được tính.</p>';
+            '<p class="pp-note">Chỉ tính trận đã có kết quả xác nhận (hai đội báo cáo khớp, trọng tài phán quyết, hoặc xử thắng/thua). Trận đang tranh chấp hay chưa đánh không được tính.</p>';
     }
 
     // 5 trận gần nhất đã có kết quả: chấm xanh = thắng, đỏ = thua.

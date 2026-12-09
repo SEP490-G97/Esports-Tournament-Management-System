@@ -122,7 +122,11 @@
                 : 'Trận bắt đầu lúc ' + fmtFull(d.scheduledAt) + '. Đấu xong, đội trưởng mới báo cáo tỉ số.';
         } else if (open) {
             var deadline = d.reportDeadlineAt ? fmtFull(d.reportDeadlineAt) : '';
-            if (mine) {
+            if (mine && !myReported && d.reportWaitReason) {
+                // Góp ý 09/12: trọng tài nhập xong tỉ số các ván thì nút "Báo cáo tỉ số" mới hiện (trang tự cập nhật).
+                icon = '⏳'; title = 'Chờ trọng tài nhập xong tỉ số';
+                text = d.reportWaitReason + (deadline ? ' Hạn báo cáo: ' + deadline + '.' : '');
+            } else if (mine) {
                 icon = myReported ? '✅' : '📝';
                 title = myReported ? 'Đội bạn đã báo cáo tỉ số' : 'Báo cáo tỉ số sau khi đấu xong';
                 text = myReported ? 'Đang chờ đội bạn kia báo cáo. Hai bên khớp nhau là kết quả được xác nhận ngay.'
@@ -131,7 +135,8 @@
                 actions = '<a class="btn btn-primary" href="/result/submit.html?matchId=' + d.matchId + '">' + (myReported ? 'Xem báo cáo đã gửi' : 'Báo cáo tỉ số') + '</a>';
             } else if (d.canManage) {
                 icon = '📋'; title = 'Chờ hai đội báo cáo tỉ số';
-                text = 'Kết quả tự xác nhận khi báo cáo của hai đội khớp nhau; không khớp hoặc quá hạn thì chuyển thành tranh chấp để bạn phán quyết.' + (deadline ? ' Hạn báo cáo: ' + deadline + '.' : '');
+                text = (d.reportWaitReason ? 'Nhập xong tỉ số các ván ở mục Tỉ số trực tiếp thì hai đội trưởng mới báo cáo được. ' : '') +
+                    'Kết quả tự xác nhận khi báo cáo của hai đội khớp nhau; không khớp hoặc quá hạn thì chuyển thành tranh chấp để bạn phán quyết.' + (deadline ? ' Hạn báo cáo: ' + deadline + '.' : '');
                 actions = '<a class="btn btn-ghost" href="/result/submit.html?matchId=' + d.matchId + '">Xem tình trạng báo cáo</a>';
             } else {
                 icon = '🎮'; title = d.status === 'LIVE' ? 'Trận đang diễn ra' : 'Trận chưa có kết quả';
@@ -321,11 +326,11 @@
 
         var rematchBtn = root.querySelector('[data-act="rematch"]');
         if (rematchBtn) rematchBtn.addEventListener('click', async function () {
-            // UC-26 bước 3 / A2: cho Ban tổ chức thấy trước các trận đã đá phía sau cũng sẽ bị hủy kết quả.
+            // UC-26 bước 3 / A2: cho Ban tổ chức thấy trước các trận đã đánh phía sau cũng sẽ bị hủy kết quả.
             var impact = [];
             try { impact = (await Api.get('/api/matches/' + matchId + '/ops/rematch-preview')).data || []; } catch (e) { impact = []; }
             var msg = 'Hủy kết quả hiện tại và đấu lại từ đầu?';
-            if (impact.length) msg += ' Các trận đã đá phía sau cũng sẽ bị hủy kết quả và đấu lại: ' +
+            if (impact.length) msg += ' Các trận đã đánh phía sau cũng sẽ bị hủy kết quả và đấu lại: ' +
                 impact.map(function (x) { return '#' + x.matchId + ' ' + x.label + ' (' + x.status + ')'; }).join('; ') + '.';
             var ok = await etomsConfirm(msg);
             if (!ok) return;
@@ -336,7 +341,7 @@
 
         var cancelBtn = root.querySelector('[data-act="cancel-match"]');
         if (cancelBtn) cancelBtn.addEventListener('click', async function () {
-            var ok = await etomsConfirm('Hủy trận và xử thua cả hai đội? Không đội nào đi tiếp từ trận này: ở vòng loại trực tiếp, đối thủ ở trận sau được xử thắng trắng; ở vòng bảng, mỗi đội tính một trận thua. Thao tác này không hoàn tác được (muốn đá lại thì dùng "Hủy & đấu lại").');
+            var ok = await etomsConfirm('Hủy trận và xử thua cả hai đội? Không đội nào đi tiếp từ trận này: ở vòng loại trực tiếp, đối thủ ở trận sau được xử thắng trắng; ở vòng bảng, mỗi đội tính một trận thua. Thao tác này không hoàn tác được (muốn đánh lại thì dùng "Hủy & đấu lại").');
             if (!ok) return;
             withReason('Lý do hủy trận:', async function (reason) {
                 await call(Api.post('/api/matches/' + matchId + '/ops/cancel', { reason: reason }));

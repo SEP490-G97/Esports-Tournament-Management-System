@@ -85,6 +85,11 @@ public class ResultService : IResultService
             canSubmit = false;
             reason = "Trận chưa xác định đủ hai đội.";
         }
+        else if (await LiveReportGate.WaitReasonAsync(_uow, match) is { } waitLive)
+        {
+            canSubmit = false;
+            reason = waitLive;
+        }
 
         return new ReportSubmissionPageDto
         {
@@ -117,6 +122,10 @@ public class ResultService : IResultService
         // vẫn nộp được báo cáo, trận nhảy sang "chờ báo cáo" nên như thể đã điểm danh và trọng tài mất phần điểm danh).
         if (NotStartedReason(match, DateTime.UtcNow) is { } notStarted)
             return Result.Failure(notStarted, StatusCodes.Status409Conflict);
+
+        // Góp ý 09/12: trận có trọng tài thì chờ trọng tài nhập xong tỉ số các ván.
+        if (await LiveReportGate.WaitReasonAsync(_uow, match) is { } waitLive)
+            return Result.Failure(waitLive, StatusCodes.Status409Conflict);
 
         // UC-30 A2: kết quả trận trước (đưa đội vào trận này) đang bị tranh chấp → trận này tạm đóng băng.
         if (await IsFrozenByUpstreamDisputeAsync(matchId))
@@ -392,7 +401,7 @@ public class ResultService : IResultService
     }
 
     // ===== RES-03 (UC-29) — đóng cửa sổ báo cáo khi quá hạn =====
-    // Trận đang đá (READY/LIVE, chưa có báo cáo) hoặc đã có đúng một báo cáo (WAITING_REPORT).
+    // Trận đang đánh (READY/LIVE, chưa có báo cáo) hoặc đã có đúng một báo cáo (WAITING_REPORT).
     // PENDING không thuộc job này: chưa đủ hai đội check-in là việc của UC-23 (xử thua do vắng mặt).
     private static readonly string[] ReportableStatuses = { "READY", "LIVE", "WAITING_REPORT" };
 
@@ -582,10 +591,11 @@ public class ResultService : IResultService
     // ===== Hủy trận, xử thua cả hai đội =====
     // Trận CANCELLED + ResultSource WALKOVER + không có đội thắng (CK_Match_Source cho phép, không cần đổi DB).
     public static bool IsDoubleLoss(Match m) => m.Status == "CANCELLED" && m.ResultSource == "WALKOVER" && m.WinnerTeamId is null;
+    public static bool OpenStatus(string status) => OpenMatchStatuses.Contains(status);
     private static bool IsUndecided(Match m) => m.WinnerTeamId is null && m.Status is "PENDING" or "READY";
 
     // Không ai từ trận bị hủy đi tiếp: đội ở nhánh còn lại của trận sau (nếu đã có) thắng trắng; nhánh còn lại cũng bị
-    // hủy thì trận sau cũng bị hủy và lan tiếp lên trên; nhánh còn lại chưa đá thì chờ — đội thắng ở đó lên sẽ thắng trắng.
+    // hủy thì trận sau cũng bị hủy và lan tiếp lên trên; nhánh còn lại chưa đánh thì chờ — đội thắng ở đó lên sẽ thắng trắng.
     public async Task PropagateDoubleLossAsync(int matchId)
     {
         var match = await _uow.Repository<Match>().GetByIdAsync(matchId);
@@ -792,7 +802,7 @@ public class ResultService : IResultService
         {
             if (Played(target))
             {
-                // A2: trận phía sau đã đá trên kết quả sắp hủy → hủy luôn (đệ quy trước khi xóa đội thắng của nó).
+                // A2: trận phía sau đã đánh trên kết quả sắp hủy → hủy luôn (đệ quy trước khi xóa đội thắng của nó).
                 await RevertAsync(target.MatchId, apply, reset, seen);
                 if (reset.All(r => r.MatchId != target.MatchId)) reset.Add(target);
                 if (apply)

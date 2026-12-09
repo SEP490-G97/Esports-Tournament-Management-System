@@ -10,17 +10,36 @@
         return '<div class="pending-banner">Hạn nộp báo cáo: <b>' + Ui.escapeHtml(text) + '</b>. Quá hạn mà chưa đủ hai báo cáo, trận sẽ chuyển cho Trọng tài phân xử.</div>';
     }
 
-    // Mỗi ván một ô chọn: đội bạn thắng / đối thủ thắng / chưa đá (ván không cần đá vì đã phân thắng thua).
+    // Mỗi ván một ô chọn: đội bạn thắng / đối thủ thắng / chưa đánh (ván không cần đánh vì đã phân thắng thua).
     function gameRowsHtml(page) {
         var html = '';
         for (var i = 1; i <= page.bestOf; i++) {
             html += '<div class="pg-row"><span class="pg-no">Ván ' + i + '</span>' +
                 '<select class="select" name="game-' + i + '" aria-label="Đội thắng ván ' + i + '">' +
-                '<option value="">— Không đá / chưa đá —</option>' +
+                '<option value="">— Không đánh / chưa đánh —</option>' +
                 '<option value="M">' + Ui.escapeHtml(page.myTeamName) + ' (đội bạn) thắng</option>' +
                 '<option value="O">' + Ui.escapeHtml(page.opponentTeamName) + ' thắng</option></select></div>';
         }
         return html;
+    }
+
+    // Góp ý 09/12: chọn lần lượt từng ván; một đội thắng đủ số ván (vd thắng 2 ván đầu của Bo3) thì các ván sau tự khóa
+    // "Không cần đánh" — không chọn nhầm được ván không diễn ra. Ván trước còn trống thì ván sau chưa mở.
+    function syncRows(page) {
+        var need = Math.floor(page.bestOf / 2) + 1, mine = 0, opp = 0, open = true, decided = false, blank = 0;
+        for (var i = 1; i <= page.bestOf; i++) {
+            var sel = document.querySelector('[name="game-' + i + '"]');
+            if (!open) {
+                sel.value = ''; sel.disabled = true;
+                sel.options[0].text = decided ? '— Không cần đánh (đã có đội thắng ' + need + ' ván) —' : '— Chọn kết quả ván ' + blank + ' trước —';
+                continue;
+            }
+            sel.disabled = false;
+            sel.options[0].text = '— Không đánh / chưa đánh —';
+            if (!sel.value) { open = false; blank = i; continue; }
+            if (sel.value === 'M') mine++; else opp++;
+            if (mine >= need || opp >= need) { open = false; decided = true; }
+        }
     }
 
     // Đếm tỉ số chung cuộc từ các ván + kiểm đúng luật BoN (máy chủ kiểm lại).
@@ -33,8 +52,8 @@
             if (mine >= need || opp >= need) { error = 'Đã có đội thắng ' + need + ' ván trước ván ' + i + ' — trận kết thúc ở đó, bỏ chọn ván ' + i + '.'; break; }
             winners.push(v); if (v === 'M') mine++; else opp++;
         }
-        if (!error && !winners.length) error = 'Chọn đội thắng của từng ván đã đá.';
-        else if (!error && mine < need && opp < need) error = 'Bo' + page.bestOf + ' cần một đội thắng ' + need + ' ván — chọn đủ các ván đã đá.';
+        if (!error && !winners.length) error = 'Chọn đội thắng của từng ván đã đánh.';
+        else if (!error && mine < need && opp < need) error = 'Bo' + page.bestOf + ' cần một đội thắng ' + need + ' ván — chọn đủ các ván đã đánh.';
         var box = document.getElementById('pg-total');
         if (box) box.innerHTML = error ? '<span class="hint">' + Ui.escapeHtml(error) + '</span>'
             : 'Tỉ số chung cuộc (hệ thống tự tính): <b>' + Ui.escapeHtml(page.myTeamName) + ' ' + mine + ' – ' + opp + ' ' + Ui.escapeHtml(page.opponentTeamName) + '</b>';
@@ -78,7 +97,8 @@
 
         var form = document.getElementById('submit-form');
         var flash = document.getElementById('flash');
-        form.addEventListener('change', function () { tally(page); });
+        form.addEventListener('change', function () { syncRows(page); tally(page); });
+        syncRows(page);
         tally(page);
         form.addEventListener('submit', async function (e) {
             e.preventDefault();
@@ -112,6 +132,9 @@
         async function load(quiet) {
             try {
                 var page = await Api.get('/api/matches/' + matchId + '/result/submission');
+                // Làm mới ngầm khi đội trưởng đang điền form: giữ nguyên các ván đã chọn và tệp đã đính kèm (trước đây
+                // dữ liệu đổi ở nơi khác là form bị vẽ lại trắng). Chỉ vẽ lại khi trang chuyển trạng thái (mở / đóng báo cáo).
+                if (quiet && page.canSubmit && document.getElementById('submit-form')) return;
                 render(page);
             } catch (err) {
                 if (quiet && err.status !== 403 && err.status !== 404) return;

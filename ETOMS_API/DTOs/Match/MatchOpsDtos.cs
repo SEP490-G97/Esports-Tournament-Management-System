@@ -42,6 +42,8 @@ public class MatchDetailDto
 
     // Khối "Kết quả trận" (góp ý 22/11: trọng tài không thấy chỗ nhập tỉ số). Theo LI-01 tỉ số chỉ vào qua 2 báo cáo mù
     // của 2 đội trưởng hoặc phán quyết tranh chấp — trang chỉ cho biết ĐỘI NÀO đã nộp, không lộ tỉ số đã khai.
+    // Góp ý 09/12: chưa mở báo cáo vì trọng tài chưa nhập xong tỉ số các ván (null = mở / không áp dụng).
+    public string? ReportWaitReason { get; set; }
     public bool TeamAReported { get; set; }
     public bool TeamBReported { get; set; }
     public int? OpenDisputeId { get; set; }
@@ -153,7 +155,7 @@ public class CancelMatchRequest
     public string Reason { get; set; } = string.Empty;
 }
 
-// UC-26 A2: một trận phía sau đã đá sẽ bị hủy kết quả khi cho trận hiện tại đấu lại.
+// UC-26 A2: một trận phía sau đã đánh sẽ bị hủy kết quả khi cho trận hiện tại đấu lại.
 public class RematchImpactDto
 {
     public int MatchId { get; set; }

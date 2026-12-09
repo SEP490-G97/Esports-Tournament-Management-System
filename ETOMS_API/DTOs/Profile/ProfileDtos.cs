@@ -65,7 +65,7 @@ public sealed record PublicProfileResponse(
     PlayerStatsResponse? Stats = null);
 
 // Report 3 §3.3.9 "Thông số cốt lõi": chỉ tính trận đã có kết quả xác nhận (báo cáo mù khớp, VAR phán quyết,
-// thắng do đối thủ vắng mặt, hoặc hủy trận xử thua cả hai). Trận đang tranh chấp/chưa đá không tính.
+// thắng do đối thủ vắng mặt, hoặc hủy trận xử thua cả hai). Trận đang tranh chấp/chưa đánh không tính.
 // WinRate: phần trăm làm tròn, null khi chưa có trận nào.
 public sealed record PlayerStatsResponse(
     int MatchesPlayed,
@@ -96,6 +96,6 @@ public sealed record MatchHistoryResponse(
     string StatusLabel,
     string? OpponentName = null,
     string? GameTitle = null,
-    // WIN / LOSS khi đã có kết quả xác nhận; null khi chưa đá, đang tranh chấp, hoặc trận hủy không xử thua.
+    // WIN / LOSS khi đã có kết quả xác nhận; null khi chưa đánh, đang tranh chấp, hoặc trận hủy không xử thua.
     string? Outcome = null,
     int TournamentId = 0);
