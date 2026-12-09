@@ -218,6 +218,7 @@ public class TournamentSettingsService : ITournamentSettingsService
         {
             if (v.GroupCount is not int g || g < 1) return ("GroupCount", "Vui lòng nhập số bảng (ít nhất 1).");
             if (g * 2 > v.MaxTeams) return ("GroupCount", $"Với {v.MaxTeams} đội tối đa, mỗi bảng phải có ít nhất 2 đội nên tối đa {v.MaxTeams / 2} bảng.");
+            if (g > BracketService.MaxGroups) return ("GroupCount", $"Tối đa {BracketService.MaxGroups} bảng (tên bảng A–Z).");
             // Góp ý nhóm 18/11: thể thức vòng bảng rồi loại trực tiếp thì số bảng là lũy thừa của 2 (2, 4, 8, 16).
             if (format == "HYBRID" && g is not (2 or 4 or 8 or 16)) return ("GroupCount", "Thể thức vòng bảng rồi loại trực tiếp: số bảng phải là 2, 4, 8 hoặc 16 (lũy thừa của 2).");
             groups = g;

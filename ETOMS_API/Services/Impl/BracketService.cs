@@ -15,6 +15,7 @@ namespace ETOMS_API.Services.Impl;
 public class BracketService : IBracketService
 {
     private readonly IUnitOfWork _uow;
+    public const int MaxGroups = 26;   // tên bảng A–Z
 
     public BracketService(IUnitOfWork uow) => _uow = uow;
 
@@ -66,6 +67,9 @@ public class BracketService : IBracketService
         var minTeams = TournamentLifecycle.MinTeams(tournament.Format, tournament.MaxTeams);
         if (approved.Count < minTeams)
             return Result.Failure($"Cần ít nhất {minTeams} đội đã được duyệt (hơn một nửa trong {tournament.MaxTeams} suất) để sinh nhánh đấu — hiện có {approved.Count} đội. Hãy gia hạn đăng ký hoặc hủy giải.");
+        // Tên bảng là một chữ cái A–Z: quá 26 bảng thì bảng thứ 27 thành ký hiệu "[" (09/12).
+        if (tournament.Format is "ROUND_ROBIN" or "HYBRID" && (tournament.GroupCount ?? 1) > MaxGroups)
+            return Result.Failure($"Tối đa {MaxGroups} bảng (đặt tên A–Z), giải đang đặt {tournament.GroupCount} bảng. Hãy giảm số bảng ở trang Sửa thông tin giải.");
 
         // Xác định thứ tự hạt giống theo phương thức đã chọn.
         List<int> seedOrder;
@@ -160,82 +164,62 @@ public class BracketService : IBracketService
 
         int totalRounds = (int)Math.Log2(size);
 
-        var prevRound = new List<BracketNode>();
+        // Dựng cả cây trong bộ nhớ rồi lưu theo lô như loại kép (09/12: trước đây mỗi nút / trận một lượt lưu —
+        // 128 đội ~320 lệnh SQL, DB chung ở xa ~170 ms/lệnh => gần 1 phút). Lượt 1 lấy ID nút, lượt 2 nối cha + tạo trận.
+        BracketNode NewNode(int round, int pos) => new()
+        {
+            TournamentId = tournament.TournamentId,
+            StageNo = 1,
+            StageType = "KNOCKOUT",
+            RoundNo = round,
+            PositionInRound = pos,
+            NodeType = "MATCH_SLOT",
+            SeedingMethod = seedingMethod,
+            SeedingRandomSeed = randomSeed,
+            Status = "DRAFT",
+            IsBye = false
+        };
+
+        var rounds = new List<List<BracketNode>>();
+        var first = new List<BracketNode>();
         for (int k = 0; k < size / 2; k++)
         {
-            int? teamA = slots[2 * k];
-            int? teamB = slots[2 * k + 1];
-
-            var node = new BracketNode
-            {
-                TournamentId = tournament.TournamentId,
-                StageNo = 1,
-                StageType = "KNOCKOUT",
-                RoundNo = 1,
-                PositionInRound = k + 1,
-                NodeType = "MATCH_SLOT",
-                SeedingMethod = seedingMethod,
-                SeedingRandomSeed = randomSeed,
-                Status = "DRAFT"
-            };
-
-            if (teamA.HasValue && teamB.HasValue)
-            {
-                node.IsBye = false;
-            }
-            else if (teamA.HasValue || teamB.HasValue)
+            int? teamA = slots[2 * k], teamB = slots[2 * k + 1];
+            var node = NewNode(1, k + 1);
+            if (teamA.HasValue != teamB.HasValue)
             {
                 node.IsBye = true;
                 node.SeedTeamId = teamA ?? teamB;
             }
-            await _uow.Repository<BracketNode>().AddAsync(node);
-            await _uow.SaveChangesAsync();
-
-            if (!node.IsBye)
-                await CreateMatchForNodeAsync(tournament, node, teamA, teamB, 1, totalRounds);
-
-            prevRound.Add(node);
+            first.Add(node);
         }
+        rounds.Add(first);
+        for (int r = 2; r <= totalRounds; r++)
+            rounds.Add(Enumerable.Range(1, rounds[^1].Count / 2).Select(k => NewNode(r, k)).ToList());
 
+        foreach (var node in rounds.SelectMany(x => x)) await _uow.Repository<BracketNode>().AddAsync(node);
+        await _uow.SaveChangesAsync();
+
+        for (int k = 0; k < first.Count; k++)
+            if (!first[k].IsBye)
+                await _uow.Repository<Match>().AddAsync(NewMatch(tournament, first[k], slots[2 * k], slots[2 * k + 1],
+                    StageTransitionService.BestOfFor(tournament.BestOfPerRound, 1, totalRounds)));
         for (int r = 2; r <= totalRounds; r++)
         {
-            var thisRound = new List<BracketNode>();
-            for (int k = 0; k < prevRound.Count / 2; k++)
+            var prev = rounds[r - 2];
+            for (int k = 0; k < rounds[r - 1].Count; k++)
             {
-                var childA = prevRound[2 * k];
-                var childB = prevRound[2 * k + 1];
-
-                var parent = new BracketNode
-                {
-                    TournamentId = tournament.TournamentId,
-                    StageNo = 1,
-                    StageType = "KNOCKOUT",
-                    RoundNo = r,
-                    PositionInRound = k + 1,
-                    NodeType = "MATCH_SLOT",
-                    SeedingMethod = seedingMethod,
-                    SeedingRandomSeed = randomSeed,
-                    Status = "DRAFT"
-                };
-                await _uow.Repository<BracketNode>().AddAsync(parent);
-                await _uow.SaveChangesAsync();
-
+                var parent = rounds[r - 1][k];
+                BracketNode childA = prev[2 * k], childB = prev[2 * k + 1];
                 childA.ParentNodeId = parent.BracketNodeId;
                 childB.ParentNodeId = parent.BracketNodeId;
-                _uow.Repository<BracketNode>().Update(childA);
-                _uow.Repository<BracketNode>().Update(childB);
-
-                int? teamFromA = childA.IsBye ? childA.SeedTeamId : null;
-                int? teamFromB = childB.IsBye ? childB.SeedTeamId : null;
-
-                parent.IsBye = false;
-                await _uow.SaveChangesAsync();
-                await CreateMatchForNodeAsync(tournament, parent, teamFromA, teamFromB, r, totalRounds);
-
-                thisRound.Add(parent);
+                // đội được miễn đấu vòng 1 vào sẵn trận vòng 2
+                await _uow.Repository<Match>().AddAsync(NewMatch(tournament, parent,
+                    childA.IsBye ? childA.SeedTeamId : null, childB.IsBye ? childB.SeedTeamId : null,
+                    StageTransitionService.BestOfFor(tournament.BestOfPerRound, r, totalRounds)));
             }
-            prevRound = thisRound;
         }
+        await _uow.SaveChangesAsync();
     }
 
     // ===== BRK-05: Loại kép (Double Elimination) — xem DoubleElimination.cs =====
@@ -342,9 +326,11 @@ public class BracketService : IBracketService
 
         for (int g = 0; g < groupCount; g++)
         {
-            var label = ((char)('A' + g)).ToString();
+            var label = ((char)('A' + g)).ToString();   // GenerateBracketAsync đã chặn quá 26 bảng (A–Z)
             await GenerateRoundRobinScheduleAsync(tournament, groups[g], label, seedingMethod, randomSeed);
         }
+        // Lưu một lần cho mọi bảng (09/12: trước đây mỗi trận hai lượt lưu — 128 đội 16 bảng ~960 lệnh SQL).
+        await _uow.SaveChangesAsync();
     }
 
     private async Task GenerateRoundRobinScheduleAsync(Tournament tournament, List<int> teamIds, string groupLabel, string seedingMethod, int? randomSeed)
@@ -379,8 +365,9 @@ public class BracketService : IBracketService
                         Status = "DRAFT"
                     };
                     await _uow.Repository<BracketNode>().AddAsync(node);
-                    await _uow.SaveChangesAsync();
-                    await CreateMatchForNodeAsync(tournament, node, a, b, 1, 1);
+                    // Trận vòng bảng luôn BO1: BestOfPerRound chỉ cấu hình các vòng của cây knockout (Rn, F) — thể lệ ghi
+                    // "vòng không ghi ở trên thi đấu một ván". Trước 09/12 hàm cũ coi vòng bảng là "chung kết" nên lấy số ván F.
+                    await _uow.Repository<Match>().AddAsync(NewMatch(tournament, node, a, b, 1));
                 }
             }
             // Xoay vòng: giữ phần tử đầu cố định, các phần tử còn lại xoay 1 bước.
@@ -393,21 +380,18 @@ public class BracketService : IBracketService
         }
     }
 
-    private async Task CreateMatchForNodeAsync(Tournament tournament, BracketNode node, int? teamA, int? teamB, int round, int totalRounds)
+    // Nút đã có ID thì gán khóa ngoại; nút chưa lưu thì gắn điều hướng để EF tự điền khi lưu.
+    private static Match NewMatch(Tournament tournament, BracketNode node, int? teamA, int? teamB, int bestOf) => new()
     {
-        var match = new Match
-        {
-            TournamentId = tournament.TournamentId,
-            BracketNodeId = node.BracketNodeId,
-            TeamAid = teamA,
-            TeamBid = teamB,
-            BestOf = StageTransitionService.BestOfFor(tournament.BestOfPerRound, round, totalRounds),
-            CheckInMode = "SELF",
-            Status = "PENDING"
-        };
-        await _uow.Repository<Match>().AddAsync(match);
-        await _uow.SaveChangesAsync();
-    }
+        TournamentId = tournament.TournamentId,
+        BracketNodeId = node.BracketNodeId,
+        BracketNode = node,
+        TeamAid = teamA,
+        TeamBid = teamB,
+        BestOf = bestOf,
+        CheckInMode = "SELF",
+        Status = "PENDING"
+    };
 
     private static int NextPowerOfTwo(int n)
     {
