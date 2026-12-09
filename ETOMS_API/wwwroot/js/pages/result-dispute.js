@@ -13,6 +13,14 @@
     function reasonLabel(r) {
         return r === 'FLAGGED' ? 'Bị cắm cờ nghi vấn' : r === 'CONFLICTING_REPORT' ? 'Hai báo cáo lệch nhau' : 'Hết hạn báo cáo';
     }
+    // Hai đội khai giống hệt nhau từng ván nhưng khác tỉ số trọng tài ghi trực tiếp: nói rõ lệch với trọng tài.
+    function openReasonText(d) {
+        var g = (d.games || []).filter(function (x) { return x.byTeamA || x.byTeamB; });
+        if (d.openReason === 'CONFLICTING_REPORT' && g.length > 0 &&
+            g.every(function (x) { return x.byTeamA === x.byTeamB; }) && g.some(function (x) { return !x.agreed; }))
+            return 'Báo cáo hai đội khớp nhau nhưng lệch tỉ số trọng tài ghi trực tiếp';
+        return reasonLabel(d.openReason);
+    }
     function statusLabel(s) {
         return s === 'UNDER_REVIEW' ? 'Đang xem xét' : s === 'RESOLVED' ? 'Đã phán quyết' : s === 'CLOSED' ? 'Đã đóng' : 'Mới mở';
     }
@@ -72,9 +80,11 @@
             d.games.filter(function (g) { return g.byTeamA || g.byTeamB || g.live; }).map(function (g) {
                 return '<tr><td>Ván ' + g.gameNo + '</td><td>' + Ui.escapeHtml(sideName(g.byTeamA)) + '</td><td>' + Ui.escapeHtml(sideName(g.byTeamB)) + '</td>' +
                     '<td>' + Ui.escapeHtml(g.live ? sideName(g.live) : '—') + '</td>' +
-                    '<td>' + (g.agreed ? '<span class="badge badge-active">Khớp</span>' : '<span class="badge badge-danger">Lệch</span>') + '</td></tr>';
+                    '<td>' + (g.agreed ? '<span class="badge badge-active">Khớp</span>'
+                        : g.byTeamA && g.byTeamA === g.byTeamB ? '<span class="badge badge-danger">Lệch trọng tài</span>'
+                        : '<span class="badge badge-danger">Lệch</span>') + '</td></tr>';
             }).join('') + '</tbody></table></div>' +
-            '<div class="hint mt-1">Ván hai đội khai giống nhau được hệ thống giữ nguyên; trọng tài chỉ cần xem minh chứng các ván lệch.</div>';
+            '<div class="hint mt-1">Ván hai đội khai giống nhau và khớp tỉ số trọng tài ghi trực tiếp được hệ thống giữ nguyên; các ván lệch (kể cả hai đội khai giống nhau nhưng khác trọng tài) cần xem minh chứng.</div>';
 
         var ruleFormHtml = '';
         if (d.canRule) {
@@ -92,7 +102,7 @@
                     // Góp ý GVHD 30/11: phán quyết TỪNG VÁN — ván hai đội khai giống nhau giữ nguyên, chỉ chọn đội thắng ở ván lệch;
                     // tỉ số chung cuộc hệ thống tự tính.
                     ? '<div class="mt-2" data-outcome="SCORE"><div class="pg-list">' + d.games.map(function (g) {
-                        if (g.agreed) return '<div class="pg-row"><span class="pg-no">Ván ' + g.gameNo + '</span><span class="pg-fixed">' + Ui.escapeHtml(sideName(g.byTeamA)) + ' thắng <span class="badge badge-active ms-1">Hai đội khớp</span></span>' +
+                        if (g.agreed) return '<div class="pg-row"><span class="pg-no">Ván ' + g.gameNo + '</span><span class="pg-fixed">' + Ui.escapeHtml(sideName(g.byTeamA)) + ' thắng <span class="badge badge-active ms-1">Khớp</span></span>' +
                             '<input type="hidden" name="rg-' + g.gameNo + '" value="' + g.byTeamA + '"></div>';
                         var pre = g.live || '';
                         return '<div class="pg-row"><span class="pg-no">Ván ' + g.gameNo + '</span><select class="select" name="rg-' + g.gameNo + '">' +
@@ -138,7 +148,7 @@
 
         root.innerHTML =
             '<div class="page-head"><h1>' + Ui.escapeHtml(d.teamAName) + ' vs ' + Ui.escapeHtml(d.teamBName) + '</h1>' +
-            '<p>' + reasonLabel(d.openReason) + ' <span class="badge ' + statusBadgeClass(d.status) + ' ms-2">' + statusLabel(d.status) + '</span></p></div>' +
+            '<p>' + Ui.escapeHtml(openReasonText(d)) + ' <span class="badge ' + statusBadgeClass(d.status) + ' ms-2">' + statusLabel(d.status) + '</span></p></div>' +
             flaggedBanner +
             '<div class="section-title mt-0">Hai báo cáo</div>' + reportsHtml + gamesHtml + chatHtml + resolvedHtml + ruleFormHtml + appealFormHtml +
             '<div class="btn-row mt-4">' +

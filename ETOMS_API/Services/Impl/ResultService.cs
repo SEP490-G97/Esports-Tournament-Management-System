@@ -1148,7 +1148,9 @@ public class ResultService : IResultService
         {
             string? a = byA is not null && i < byA.Count ? byA[i].ToString() : null;
             string? b = byB is not null && i < byB.Count ? byB[i].ToString() : null;
-            list.Add(new DisputeGameDto { GameNo = i + 1, ByTeamA = a, ByTeamB = b, Live = LiveOf(i + 1), Agreed = a is not null && a == b });
+            list.Add(new DisputeGameDto { GameNo = i + 1, ByTeamA = a, ByTeamB = b, Live = LiveOf(i + 1),
+                // Trọng tài đã ghi tỉ số trực tiếp thì hai đội khai giống nhau mà khác trọng tài vẫn là LỆCH.
+                Agreed = a is not null && a == b && (liveRows.Count == 0 || LiveOf(i + 1) == a) });
         }
         return list;
     }
@@ -1212,8 +1214,18 @@ public class ResultService : IResultService
             var reps = await _uow.Repository<MatchReport>().Query().AsNoTracking().Where(r => r.MatchId == match.MatchId).ToListAsync();
             var byA = PerGameResult.ParseStored(reps.FirstOrDefault(r => r.TeamId == match.TeamAid)?.PerGameScores);
             var byB = PerGameResult.ParseStored(reps.FirstOrDefault(r => r.TeamId == match.TeamBid)?.PerGameScores);
+            // Trọng tài đã ghi tỉ số trực tiếp thì ván hai đội khai giống nhau nhưng khác trọng tài vẫn là ván lệch, được phán quyết lại.
+            var live = await _uow.Repository<MatchGame>().Query().AsNoTracking()
+                .Where(g => g.MatchId == match.MatchId && g.WinnerTeamId != null)
+                .Select(g => new { g.GameNo, g.WinnerTeamId }).ToListAsync();
+            bool LiveAgrees(int gameNo, char side)
+            {
+                if (live.Count == 0) return true;
+                var w = live.FirstOrDefault(g => g.GameNo == gameNo)?.WinnerTeamId;
+                return w is not null && w == (side == 'A' ? match.TeamAid : match.TeamBid);
+            }
             for (var i = 0; byA is not null && byB is not null && i < Math.Min(byA.Count, byB.Count); i++)
-                if (byA[i] == byB[i] && (i >= ruledGames.Count || ruledGames[i] != byA[i]))
+                if (byA[i] == byB[i] && LiveAgrees(i + 1, byA[i]) && (i >= ruledGames.Count || ruledGames[i] != byA[i]))
                     return Result.FieldFailure(nameof(request.GameWinners), $"Ván {i + 1}: hai đội đã khai cùng một đội thắng nên hệ thống giữ nguyên kết quả ván này.");
             if (PerGameResult.Validate(ruledGames, match.BestOf) is { } bad)
                 return Result.FieldFailure(nameof(request.GameWinners), bad);
