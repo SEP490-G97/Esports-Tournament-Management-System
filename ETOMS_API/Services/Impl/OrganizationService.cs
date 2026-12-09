@@ -735,7 +735,7 @@ public sealed class OrganizationService : IOrganizationService
         {
             var busy = await _unitOfWork.Repository<Match>().Query().AsNoTracking()
                 // Trận đã xong là VERIFIED / WALKOVER (bảng Match không có trạng thái COMPLETED — điều kiện cũ "!= COMPLETED"
-                // làm mọi trận đã đá vẫn bị coi là "đang bận" nên không đổi được vai trò, lỗi 22/11).
+                // làm mọi trận đã đánh vẫn bị coi là "đang bận" nên không đổi được vai trò, lỗi 22/11).
                 .Where(m => m.RefereeAccountId == member.AccountId
                     && m.Tournament.OrganizationId == organizationId
                     && m.Status != "VERIFIED" && m.Status != "WALKOVER" && m.Status != "CANCELLED"

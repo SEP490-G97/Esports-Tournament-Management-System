@@ -34,7 +34,7 @@ internal static class PerGameResult
     public static string? Validate(IReadOnlyList<char> winners, int bestOf)
     {
         var need = Need(bestOf);
-        if (winners.Count == 0) return "Chọn đội thắng của từng ván đã đá.";
+        if (winners.Count == 0) return "Chọn đội thắng của từng ván đã đánh.";
         if (winners.Count > bestOf) return $"Trận Bo{bestOf} có tối đa {bestOf} ván.";
         int a = 0, b = 0;
         for (var i = 0; i < winners.Count; i++)
@@ -42,7 +42,7 @@ internal static class PerGameResult
             if (a >= need || b >= need) return $"Sau ván {i} đã có đội thắng {need} ván — trận Bo{bestOf} kết thúc ở đó, không có ván {i + 1}.";
             if (winners[i] == 'A') a++; else b++;
         }
-        if (a < need && b < need) return $"Trận Bo{bestOf} cần một đội thắng {need} ván — hãy nhập đủ các ván đã đá.";
+        if (a < need && b < need) return $"Trận Bo{bestOf} cần một đội thắng {need} ván — hãy nhập đủ các ván đã đánh.";
         return null;
     }
 

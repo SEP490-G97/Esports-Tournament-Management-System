@@ -7,14 +7,14 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ETOMS_API.Services.Impl;
 
-// Vòng đời giải (mục 28, góp ý nhóm 18/11). Trước đây không chỗ nào chuyển giải sang ONGOING / COMPLETED nên giải đá xong
+// Vòng đời giải (mục 28, góp ý nhóm 18/11). Trước đây không chỗ nào chuyển giải sang ONGOING / COMPLETED nên giải đánh xong
 // chung kết vẫn "Sắp diễn ra" và bảng xếp hạng không bao giờ được cộng (không ai ghi Registration.FinalRank).
 //   - Bắt đầu: nhánh đã khóa. Tự động khi tới giờ khai mạc; BTC bấm "Bắt đầu giải" để bắt đầu sớm hơn.
 //   - Kết thúc: mọi trận đã xong. Tự động khi xác định được hạng chung cuộc; vòng tròn có đội bằng nhau ở hạng 1–2 thì BTC chọn thứ tự.
 //     Kết thúc ghi FinalRank + FinalPlacement cho mọi đội được duyệt (dùng cho bảng xếp hạng RNK).
 //   - Chưa đủ đội: đã đóng đăng ký, chưa khóa nhánh, số đội duyệt dưới mức tối thiểu để sinh nhánh. BTC gia hạn đăng ký
 //     (đổi hạn đóng đăng ký và khai mạc) hoặc hủy giải. Đủ tối thiểu nhưng chưa đầy vẫn sinh nhánh được (có đội miễn đấu).
-// BTC không sửa trạng thái tùy ý: đặt "Đã kết thúc" khi chưa đá là cộng điểm bảng xếp hạng sai.
+// BTC không sửa trạng thái tùy ý: đặt "Đã kết thúc" khi chưa đánh là cộng điểm bảng xếp hạng sai.
 public class TournamentLifecycleService : ITournamentLifecycleService
 {
     private readonly IUnitOfWork _uow;

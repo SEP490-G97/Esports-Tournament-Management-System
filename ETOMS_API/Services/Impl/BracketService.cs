@@ -595,7 +595,7 @@ public class BracketService : IBracketService
         if (teamAId == teamBId) return Result.Failure("Hãy kéo sang một đội khác.");
         if (tournament.Status is "COMPLETED" or "CANCELLED") return Result.Failure("Giải đã kết thúc hoặc đã hủy.");
         // Góp ý GVHD 30/11: điều chỉnh thủ công cả vòng loại trực tiếp (tứ kết, bán kết… — vd "thắng trận 1 gặp thắng trận 3"),
-        // không chỉ trước khi khóa / vòng bảng. Nhánh đã khóa (hoặc đội đã đá trận trước) thì đổi CẶP ĐẤU của hai trận sắp tới.
+        // không chỉ trước khi khóa / vòng bảng. Nhánh đã khóa (hoặc đội đã đánh trận trước) thì đổi CẶP ĐẤU của hai trận sắp tới.
         if (tournament.BracketLockedAt != null)
             return await SwapUpcomingMatchSlotsAsync(tournament, teamAId, teamBId, organizerAccountId);
 
@@ -609,7 +609,7 @@ public class BracketService : IBracketService
         bool InBracket(int id) => nodes.Any(n => n.SeedTeamId == id) || matches.Any(m => m.TeamAid == id || m.TeamBid == id);
         if (!InBracket(teamAId) || !InBracket(teamBId)) return Result.Failure("Đội không nằm trong nhánh đấu của giải này.");
         if (matches.Any(m => m.Status != "CANCELLED" && !NotPlayed(m)))
-            return await SwapUpcomingMatchSlotsAsync(tournament, teamAId, teamBId, organizerAccountId);   // đã đá vòng trước → đổi cặp trận sắp tới
+            return await SwapUpcomingMatchSlotsAsync(tournament, teamAId, teamBId, organizerAccountId);   // đã đánh vòng trước → đổi cặp trận sắp tới
 
         int Swap(int? id) => id == teamAId ? teamBId : teamAId;
         foreach (var n in nodes) { n.SeedTeamId = Swap(n.SeedTeamId); _uow.Repository<BracketNode>().Update(n); }

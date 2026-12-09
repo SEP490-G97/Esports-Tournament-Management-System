@@ -96,7 +96,7 @@
                             '<input type="hidden" name="rg-' + g.gameNo + '" value="' + g.byTeamA + '"></div>';
                         var pre = g.live || '';
                         return '<div class="pg-row"><span class="pg-no">Ván ' + g.gameNo + '</span><select class="select" name="rg-' + g.gameNo + '">' +
-                            '<option value="">— Không đá —</option>' +
+                            '<option value="">— Không đánh —</option>' +
                             '<option value="A"' + (pre === 'A' ? ' selected' : '') + '>' + Ui.escapeHtml(d.teamAName) + ' thắng</option>' +
                             '<option value="B"' + (pre === 'B' ? ' selected' : '') + '>' + Ui.escapeHtml(d.teamBName) + ' thắng</option></select></div>';
                     }).join('') + '</div><div class="pg-total" id="rg-total"></div><span class="field-error" data-field-error="GameWinners"></span>' +

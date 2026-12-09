@@ -127,7 +127,7 @@ public static class TournamentLifecycle
                 key[r.TeamId] = single ? -r.Position : -r.Position * 1_000_000.0 + r.Points * 10_000.0 + r.Diff * 100.0 + r.GamesWon;
         }
 
-        // Đội được duyệt nhưng không đá trận nào (vd bị loại khỏi nhánh): xếp cuối.
+        // Đội được duyệt nhưng không đánh trận nào (vd bị loại khỏi nhánh): xếp cuối.
         foreach (var t in teamIds) if (!key.ContainsKey(t)) key[t] = double.MinValue;
         var ranks = teamIds.Distinct().ToDictionary(t => t, t => 1 + teamIds.Distinct().Count(o => key[o] > key[t]));
 

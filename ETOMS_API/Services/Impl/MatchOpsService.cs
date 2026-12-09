@@ -58,8 +58,12 @@ public class MatchOpsService : IMatchOpsService
                 .ToListAsync()
             : new List<MatchTeamMemberOption>();
 
+        // Góp ý 09/12: nút "Báo cáo tỉ số" chỉ hiện sau khi trọng tài nhập xong tỉ số các ván (cùng luật với máy chủ).
+        var reportWait = ResultService.OpenStatus(match.Status) ? await LiveReportGate.WaitReasonAsync(_uow, match) : null;
+
         return new MatchDetailDto
         {
+            ReportWaitReason = reportWait,
             MyTeamMembers = myTeamMembers,
             TeamAReported = match.TeamAid.HasValue && reportedTeams.Contains(match.TeamAid.Value),
             TeamBReported = match.TeamBid.HasValue && reportedTeams.Contains(match.TeamBid.Value),
@@ -594,7 +598,7 @@ public class MatchOpsService : IMatchOpsService
         if (!await MatchStatusGuard.LockIfStatusAsync(_uow, m.MatchId, m.Status))
             return Result.Failure(MatchStatusGuard.ChangedMessage, StatusCodes.Status409Conflict);
 
-        // A1/A2: gỡ đội đã được đẩy sang trận sau; trận sau đã đá thì cũng hủy để đấu lại.
+        // A1/A2: gỡ đội đã được đẩy sang trận sau; trận sau đã đánh thì cũng hủy để đấu lại.
         var downstream = await _resultService.RevertAdvancementAsync(matchId, apply: true);
 
         var oldReports = await _uow.Repository<MatchReport>().Query().Where(r => r.MatchId == matchId).ToListAsync();
@@ -613,7 +617,7 @@ public class MatchOpsService : IMatchOpsService
         foreach (var d in downstream)
             await LogAsync(d.TournamentId, actorAccountId, "REMATCH", d.MatchId, $"Status=PENDING; Cause=REMATCH_OF_{matchId}", reason);
 
-        // Bước 2: báo hai đội trưởng của trận; A2: báo các đội có trận đã đá phía sau sẽ phải đấu lại.
+        // Bước 2: báo hai đội trưởng của trận; A2: báo các đội có trận đã đánh phía sau sẽ phải đấu lại.
         var teamIds = new[] { m.TeamAid, m.TeamBid }.Concat(downstream.SelectMany(d => new[] { d.TeamAid, d.TeamBid }))
             .Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToList();
         var captains = await _uow.Repository<Team>().Query().Where(t => teamIds.Contains(t.TeamId))
@@ -624,9 +628,9 @@ public class MatchOpsService : IMatchOpsService
             await _uow.Repository<Notification>().AddAsync(new Notification
             {
                 AccountId = c.CaptainAccountId, NotificationType = "MATCH_RESULT",
-                Title = own ? "Trận đấu được cho đấu lại" : "Trận đã đá của đội bạn sẽ đấu lại",
+                Title = own ? "Trận đấu được cho đấu lại" : "Trận đã đánh của đội bạn sẽ đấu lại",
                 Body = (own ? $"Kết quả trận #{matchId} đã bị hủy, trận sẽ được xếp giờ và đấu lại." :
-                        $"Trận #{matchId} ở vòng trước được cho đấu lại nên kết quả trận đội bạn đã đá phía sau cũng bị hủy và sẽ đấu lại.")
+                        $"Trận #{matchId} ở vòng trước được cho đấu lại nên kết quả trận đội bạn đã đánh phía sau cũng bị hủy và sẽ đấu lại.")
                     + " Lý do: " + (reason.Length > 600 ? reason[..600] : reason),
                 LinkUrl = "/match/detail.html?id=" + (own ? matchId : (downstream.FirstOrDefault(d => d.TeamAid == c.TeamId || d.TeamBid == c.TeamId)?.MatchId ?? matchId)),
                 Channel = "IN_APP", IsRead = false, SentAt = DateTime.UtcNow
@@ -635,7 +639,7 @@ public class MatchOpsService : IMatchOpsService
         await _uow.SaveChangesAsync();
         await tx.CommitAsync();
         return Result.Success(downstream.Count > 0
-            ? $"Đã hủy kết quả cũ và {downstream.Count} trận đã đá phía sau; các trận quay lại trạng thái chờ đấu."
+            ? $"Đã hủy kết quả cũ và {downstream.Count} trận đã đánh phía sau; các trận quay lại trạng thái chờ đấu."
             : "Đã hủy kết quả cũ, trận quay lại trạng thái chờ đấu.");
     }
 

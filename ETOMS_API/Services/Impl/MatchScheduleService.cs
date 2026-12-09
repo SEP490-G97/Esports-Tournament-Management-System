@@ -265,7 +265,7 @@ public class MatchScheduleService : IMatchScheduleService
                 if (other.Node.StageNo > item.Node.StageNo && when <= at)
                     return $"Trận của giai đoạn {item.Node.StageNo} phải trước mọi trận giai đoạn {other.Node.StageNo} ({FullLabel(ctx, other)} lúc {Vn(when)}).";
             }
-            // Note Hùng (phần 2, mục 15): các trận KHÁC đội, khác trọng tài được đá song song. Trận có chung đội hoặc chung
+            // Note Hùng (phần 2, mục 15): các trận KHÁC đội, khác trọng tài được đánh song song. Trận có chung đội hoặc chung
             // trọng tài thì khung giờ không được chồng nhau — mỗi trận chiếm 60 phút mỗi ván (BO3 = 180 phút), giống hạn báo cáo.
             var mineEnd = at + ReportDeadline.PerGame * Math.Max(1, item.Match.BestOf);
             var otherEnd = when + ReportDeadline.PerGame * Math.Max(1, other.Match.BestOf);

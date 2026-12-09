@@ -421,7 +421,7 @@
         // Chỉ có sơ đồ dự kiến (giải còn ở vòng bảng): không có ô đội thật để đổi chỗ.
         var projectedOnly = board.stages.every(function (s) { return s.isProjected; });
         if (board.isOrganizer) {
-            // Góp ý GVHD 30/11: nhánh đã khóa vẫn đổi được CẶP ĐẤU ở các trận loại trực tiếp chưa đá (tứ kết, bán kết…).
+            // Góp ý GVHD 30/11: nhánh đã khóa vẫn đổi được CẶP ĐẤU ở các trận loại trực tiếp chưa đánh (tứ kết, bán kết…).
             var editBtn = projectedOnly ? '' : '<button type="button" class="btn ' + (state.edit ? 'btn-primary' : 'btn-ghost') + '" id="bk-edit" aria-pressed="' + state.edit + '">' +
                 (state.edit ? 'Xong đổi chỗ' : (board.isLocked ? 'Đổi cặp đấu' : 'Đổi chỗ đội')) + '</button>';
             organizer = board.isLocked
@@ -454,7 +454,7 @@
         if (state.edit) notice += '<div class="hint mb-2" id="edit-hint">Đang đổi chỗ đội: kéo tên một đội thả lên đội khác, hoặc bấm đội thứ nhất rồi bấm đội thứ hai. ' +
             (b.isLocked
                 ? 'Nhánh đã khóa: chỉ đổi cặp giữa hai trận <b>cùng vòng</b> loại trực tiếp chưa điểm danh, chưa báo cáo (vd đổi để thắng trận 1 gặp thắng trận 3).'
-                : 'Đội chưa đá trận nào thì đổi chỗ trong cả nhánh; đội đã đá vòng trước thì đổi cặp ở trận sắp tới cùng vòng.') +
+                : 'Đội chưa đánh trận nào thì đổi chỗ trong cả nhánh; đội đã đánh vòng trước thì đổi cặp ở trận sắp tới cùng vòng.') +
             (state.pick ? ' <strong>Đã chọn 1 đội — bấm đội cần đổi chỗ.</strong>' : '') + '</div>';
         var updated = '<div class="hint" id="updated-at" style="margin-bottom:10px">Cập nhật lúc ' + new Date().toLocaleTimeString('vi-VN') + '</div>';
 
