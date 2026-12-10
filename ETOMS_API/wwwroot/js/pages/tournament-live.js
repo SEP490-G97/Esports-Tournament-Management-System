@@ -5,6 +5,13 @@
     var esc = function (s) { return Ui.escapeHtml(s == null ? '' : String(s)); };
     var tournamentId, data = null, selectedId = null, matchVersion = null, timer = null, shownPlayerKey = null;
 
+    // Icon nền tảng phát (chỉ để nhận diện nhanh trong danh sách).
+    var PLATFORM_IC = { YOUTUBE: 'brand-youtube', TWITCH: 'brand-twitch', FACEBOOK: 'brand-facebook', TIKTOK: 'brand-tiktok' };
+    function platformIcon(s) {
+        var k = String(s.platform || '').toUpperCase();
+        return '<span class="live-item-ic pf-' + esc(k.toLowerCase() || 'other') + '" aria-hidden="true"><i class="ti ti-' + (PLATFORM_IC[k] || 'broadcast') + '"></i></span>';
+    }
+
     function selected() {
         return data.streams.find(function (s) { return s.livestreamId === selectedId; }) || data.streams[0];
     }
@@ -18,7 +25,7 @@
             return '<div class="live-group-title">' + esc(g[1]) + ' (' + items.length + ')</div>' + items.map(function (s) {
                 return '<button type="button" class="live-item' + (s.livestreamId === current ? ' active' : '') + '" data-stream="' + s.livestreamId + '"' +
                     (s.livestreamId === current ? ' aria-current="true"' : '') + '>' +
-                    '<span class="min-w-0"><span class="live-item-title">' + esc(s.title || s.matchLabel || 'Livestream') + '</span>' +
+                    platformIcon(s) + '<span class="min-w-0"><span class="live-item-title">' + esc(s.title || s.matchLabel || 'Livestream') + '</span>' +
                     '<span class="hint d-block text-truncate">' + esc(s.platformLabel) + (s.matchLabel && s.title ? ' · ' + esc(s.matchLabel) : '') + '</span></span>' +
                     LivePlayer.streamBadge(s) + '</button>';
             }).join('');
@@ -59,7 +66,7 @@
                 '<a class="btn btn-ghost btn-sm" id="live-match-link" href="#">Trang trận</a></div>' +
                 '<div id="live-match-body" class="mt-2"></div></div></section>' +
                 '<section class="card-etoms"><div class="body">' +
-                '<div class="section-title mt-0">Các livestream (<span id="live-count"></span>)</div>' +
+                '<div class="section-title mt-0">Các livestream <span class="lv-count" id="live-count"></span></div>' +
                 '<div class="live-list" id="live-list"></div>' +
                 (data.canManage ? '<a class="btn btn-ghost w-100 mt-3" href="/tournament/livestreams.html?id=' + tournamentId + '">Quản lý livestream</a>' : '') +
                 '</div></section></aside></div>';
@@ -80,6 +87,8 @@
         // Chỉ nạp lại trình phát khi đổi livestream — tránh video bị tải lại mỗi lần làm mới.
         if (playerKey !== shownPlayerKey) {
             document.getElementById('live-player-box').innerHTML = LivePlayer.playerHtml(s);
+            // Đổi kênh: trình phát mới hiện dần (lần đầu mở trang thì để hiệu ứng chung của trang lo)
+            if (shownPlayerKey !== null && window.gsap) window.gsap.fromTo('#live-player-box', { opacity: 0, y: 12, scale: 0.985 }, { opacity: 1, y: 0, scale: 1, duration: 0.5, ease: 'power3.out', clearProps: 'opacity,transform' });
             shownPlayerKey = playerKey;
             // Bình luận + quà ảo (04/12): mỗi livestream một khung riêng; đổi kênh / đổi trạng thái phát thì nạp lại khung.
             if (window.StreamChat) StreamChat.mount(document.getElementById('live-chat'), s.livestreamId, {

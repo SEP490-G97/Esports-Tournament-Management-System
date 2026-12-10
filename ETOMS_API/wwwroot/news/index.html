@@ -4,16 +4,18 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Tin tức · ETOMS</title>
-    <script src="/js/theme-init.js"></script>
+    <script src="/js/theme-init.js?v=ui3-20261210b"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/lib/bootstrap/dist/css/bootstrap.min.css" />
+    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/lib/tabler/css/tabler.min.css" />
+    <link rel="stylesheet" href="/lib/tabler-icons/tabler-icons.min.css" />
     <link rel="stylesheet" href="/css/site.css?v=rt-20261204c" />
+    <link rel="stylesheet" href="/css/etoms-ui.css?v=ui3-20261212g" />
 </head>
 <body>
     <div id="site-header"></div>
-    <main class="container-etoms py-4">
+    <main class="container-etoms news-page py-4">
         <!-- Banner theo game: ảnh nền game (nếu có) chạy chậm phía sau, đổi theo game đang lọc -->
         <section id="news-hero" class="news-hero" aria-labelledby="news-hero-title">
             <div class="news-hero-bg" id="news-hero-bg" aria-hidden="true"></div>
@@ -25,58 +27,89 @@
                     <p id="news-hero-sub">Tin của ETOMS và tin thể thao điện tử mới nhất từ các trang báo.</p>
                 </div>
             </div>
-            <nav id="news-games" class="news-game-tabs" aria-label="Lọc theo tựa game"></nav>
         </section>
 
         <!-- Đọc một bài tin (?id= tin ETOMS, ?ext= tin báo) -->
         <article id="news-article" class="card-etoms mb-4" hidden></article>
 
-        <section class="news-filters card-etoms" aria-label="Bộ lọc tin">
-            <div class="news-filter">
-                <label for="news-source">Nguồn tin</label>
-                <select id="news-source" class="select"><option value="all">Tất cả nguồn</option></select>
-            </div>
-            <div class="news-filter news-filter-time">
-                <span class="news-filter-label" id="news-time-label">Thời gian</span>
-                <div class="news-chips" role="group" aria-labelledby="news-time-label">
-                    <button type="button" class="news-chip active" data-range="all">Tất cả</button>
-                    <button type="button" class="news-chip" data-range="today">Hôm nay</button>
-                    <button type="button" class="news-chip" data-range="7">7 ngày</button>
-                    <button type="button" class="news-chip" data-range="30">30 ngày</button>
-                    <button type="button" class="news-chip" data-range="custom">Chọn ngày</button>
-                </div>
-                <div id="news-custom-range" class="news-date-range" hidden>
-                    <label class="visually-hidden" for="news-from">Từ ngày</label>
-                    <input id="news-from" class="input" type="date" />
-                    <span aria-hidden="true">→</span>
-                    <label class="visually-hidden" for="news-to">Đến ngày</label>
-                    <input id="news-to" class="input" type="date" />
-                </div>
-            </div>
-            <div class="news-filter news-filter-search">
-                <label for="news-search">Tìm tin</label>
-                <input id="news-search" class="input" type="search" maxlength="100" placeholder="Tên đội, giải, tuyển thủ…" autocomplete="off" />
-            </div>
-            <button id="news-reset" class="btn btn-ghost btn-sm" type="button" hidden>Xóa lọc</button>
-        </section>
+        <div class="news-layout">
+            <aside class="nl-left" aria-label="Tựa game và bộ lọc">
+                <section class="ha-panel">
+                    <header class="ha-head"><h2><i class="ti ti-device-gamepad-2" aria-hidden="true"></i>Tựa game</h2></header>
+                    <nav id="news-games" class="news-game-tabs" aria-label="Lọc theo tựa game"></nav>
+                </section>
+                <section class="ha-panel news-filters" aria-label="Bộ lọc tin">
+                    <header class="ha-head"><h2><i class="ti ti-adjustments-horizontal" aria-hidden="true"></i>Bộ lọc</h2>
+                        <button id="news-reset" class="btn btn-ghost btn-sm" type="button" hidden>Xóa lọc</button></header>
+                    <div class="news-filter">
+                        <label for="news-source">Nguồn tin</label>
+                        <select id="news-source" class="select"><option value="all">Tất cả nguồn</option></select>
+                    </div>
+                    <div class="news-filter news-filter-time">
+                        <span class="news-filter-label" id="news-time-label">Thời gian</span>
+                        <div class="news-chips" role="group" aria-labelledby="news-time-label">
+                            <button type="button" class="news-chip active" data-range="all">Tất cả</button>
+                            <button type="button" class="news-chip" data-range="today">Hôm nay</button>
+                            <button type="button" class="news-chip" data-range="7">7 ngày</button>
+                            <button type="button" class="news-chip" data-range="30">30 ngày</button>
+                            <button type="button" class="news-chip" data-range="custom">Chọn ngày</button>
+                        </div>
+                        <div id="news-custom-range" class="news-date-range" hidden>
+                            <label class="visually-hidden" for="news-from">Từ ngày</label>
+                            <input id="news-from" class="input" type="date" />
+                            <span aria-hidden="true">→</span>
+                            <label class="visually-hidden" for="news-to">Đến ngày</label>
+                            <input id="news-to" class="input" type="date" />
+                        </div>
+                    </div>
+                </section>
+            </aside>
 
-        <div class="news-list-head">
-            <h2 id="news-list-title">Tin mới nhất</h2>
-            <span id="news-count" class="field-hint"></span>
+            <div class="nl-main">
+                <div class="news-list-head">
+                    <div>
+                        <h2 id="news-list-title">Tin mới nhất</h2>
+                        <span id="news-count" class="field-hint"></span>
+                    </div>
+                    <div class="news-filter news-filter-search">
+                        <label class="visually-hidden" for="news-search">Tìm tin</label>
+                        <i class="ti ti-search" aria-hidden="true"></i>
+                        <input id="news-search" class="input" type="search" maxlength="100" placeholder="Tìm theo đội, giải, tuyển thủ…" autocomplete="off" />
+                    </div>
+                </div>
+                <div id="news-flash" aria-live="polite"></div>
+                <div id="news-list" class="news-cards" aria-live="polite">
+                    <div class="card-etoms"><div class="empty"><h3>Đang tải tin…</h3></div></div>
+                </div>
+                <div id="news-pager" class="mt-4"></div>
+                <p id="news-note" class="field-hint mt-3"></p>
+            </div>
+
+            <aside class="nl-right" aria-label="Tin nổi bật và giải đấu">
+                <section class="ha-panel">
+                    <header class="ha-head"><h2><i class="ti ti-flame" aria-hidden="true"></i>Tin nổi bật</h2></header>
+                    <div class="ha-body" id="news-hot"><div class="ha-skel"></div><div class="ha-skel"></div></div>
+                </section>
+                <section class="ha-panel">
+                    <header class="ha-head"><h2><i class="ti ti-tournament" aria-hidden="true"></i>Giải đang diễn ra</h2><a href="/tournament/index.html?state=ONGOING">Tất cả</a></header>
+                    <div class="ha-body" id="news-tours"><div class="ha-skel"></div></div>
+                </section>
+                <section class="ha-panel">
+                    <header class="ha-head"><h2><i class="ti ti-calendar-event" aria-hidden="true"></i>Sắp khởi tranh</h2><a href="/tournament/index.html?state=REGISTRATION">Tất cả</a></header>
+                    <div class="ha-body" id="news-upcoming"><div class="ha-skel"></div></div>
+                </section>
+            </aside>
         </div>
-        <div id="news-flash" aria-live="polite"></div>
-        <div id="news-list" class="news-cards" aria-live="polite">
-            <div class="card-etoms"><div class="empty"><h3>Đang tải tin…</h3></div></div>
-        </div>
-        <div id="news-pager" class="mt-4"></div>
-        <p id="news-note" class="field-hint mt-3"></p>
     </main>
     <div id="confirm-modal-root"></div>
     <script src="/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
     <script src="/js/auth.js?v=tab-20261128"></script>
     <script src="/js/api.js?v=live-20261204"></script>
     <script src="/js/ui.js?v=rt-20261204"></script>
-    <script src="/js/layout.js?v=rt-20261204c"></script>
-    <script src="/js/pages/news.js?v=rt-20261204" defer></script>
+    <script src="/lib/gsap/gsap.min.js"></script>
+    <script src="/lib/gsap/ScrollTrigger.min.js"></script>
+    <script src="/js/layout.js?v=ui3-20261210"></script>
+    <script src="/js/motion.js?v=ui3-20261211c"></script>
+    <script src="/js/pages/news.js?v=ui3-20261212c" defer></script>
 </body>
 </html>

@@ -4,17 +4,19 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Trang chủ · ETOMS</title>
-    <script src="/js/theme-init.js"></script>
+    <script src="/js/theme-init.js?v=ui3-20261210b"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/lib/bootstrap/dist/css/bootstrap.min.css" />
+    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/lib/tabler/css/tabler.min.css" />
+    <link rel="stylesheet" href="/lib/tabler-icons/tabler-icons.min.css" />
     <link rel="stylesheet" href="/css/site.css?v=rt-20261204c" />
+    <link rel="stylesheet" href="/css/etoms-ui.css?v=ui3-20261212g" />
 </head>
 <body>
     <div id="site-header"></div>
 
-    <main class="container-etoms">
+    <main class="container-etoms home-page">
         <div id="ticker-root"></div>
 
         <section class="fullbleed hero" id="heroCarousel">
@@ -29,73 +31,114 @@
                 <button type="button" data-slide="1" aria-label="Ảnh 2"></button>
                 <button type="button" data-slide="2" aria-label="Ảnh 3"></button>
             </div>
-            <div class="wrap row align-items-center g-4 hero-inner">
-                <div class="col-12 col-lg-7 hero-text">
-                    <div class="eyebrow">Nền tảng quản lý giải đấu thể thao điện tử</div>
+            <div class="wrap hero-inner hx-grid">
+                <div class="hero-text">
                     <h1 class="hero-title">Tổ chức &amp; chinh phục <span class="grad">giải đấu E-Sports</span> của bạn</h1>
                     <p>Đăng ký đội, vận hành nhánh đấu, báo cáo kết quả minh bạch và theo dõi bảng xếp hạng — tất cả trong một nền tảng duy nhất.</p>
-                    <!-- Mục 8 (17/11): bỏ hàng nút ở khung đầu — mọi lối vào đã có trên thanh menu và menu tài khoản. -->
-                </div>
-                <div class="col-12 col-lg-5">
-                    <div class="row g-3" id="hero-stats">
-                        <div class="col-6"><div class="stat-tile"><div class="n stat-loading" id="stat-tournaments">—</div><div class="l">Giải đấu</div></div></div>
-                        <div class="col-6"><div class="stat-tile"><div class="n stat-loading" id="stat-teams">—</div><div class="l">Đội tuyển</div></div></div>
-                        <div class="col-6"><div class="stat-tile"><div class="n stat-loading" id="stat-players">—</div><div class="l">Người chơi</div></div></div>
-                        <div class="col-6"><div class="stat-tile"><div class="n stat-loading" id="stat-games">—</div><div class="l">Tựa game</div></div></div>
+                    <div class="hx-stats" id="hero-stats">
+                        <div class="stat-tile"><div class="n stat-loading" id="stat-tournaments">—</div><div class="l">Giải đấu</div></div>
+                        <div class="stat-tile"><div class="n stat-loading" id="stat-teams">—</div><div class="l">Đội tuyển</div></div>
+                        <div class="stat-tile"><div class="n stat-loading" id="stat-players">—</div><div class="l">Người chơi</div></div>
+                        <div class="stat-tile"><div class="n stat-loading" id="stat-games">—</div><div class="l">Tựa game</div></div>
                     </div>
                 </div>
+                <!-- Giải sắp khởi tranh gần nhất + đếm ngược (dữ liệu /api/tournaments). Không có giải phù hợp thì ẩn. -->
+                <aside class="hx-spot" id="hero-spot" aria-label="Giải sắp khởi tranh" hidden></aside>
             </div>
         </section>
 
-        <!-- UC-46: livestream đang phát (home.js). Không có kênh nào đang phát thì ẩn cả khu. -->
-        <section class="fullbleed live-band" id="live-band" hidden>
-            <div class="wrap">
-                <div class="ad-label"><span class="live-dot"></span>Đang phát trực tiếp</div>
-                <div class="row g-3" id="live-row"></div>
+        <div class="home-arena">
+            <aside class="ha-col ha-left" aria-label="Bộ môn, xếp hạng, đăng ký và nhà tài trợ">
+                <section class="ha-panel">
+                    <header class="ha-head"><h2><i class="ti ti-device-gamepad-2" aria-hidden="true"></i>Bộ môn thi đấu</h2></header>
+                    <div class="ha-body ha-games" id="games-list"><div class="ha-skel"></div></div>
+                </section>
+                <section class="ha-panel" id="rank-panel">
+                    <header class="ha-head"><h2><i class="ti ti-trophy" aria-hidden="true"></i>Bảng xếp hạng</h2><a id="rank-more" href="/rankings/index.html">Đầy đủ</a></header>
+                    <div class="ha-tabs" id="rank-games" role="tablist" aria-label="Chọn tựa game"></div>
+                    <div class="ha-body" id="rank-list"><div class="ha-skel"></div></div>
+                </section>
+                <section class="ha-panel" id="reg-panel">
+                    <header class="ha-head"><h2><i class="ti ti-clipboard-check" aria-hidden="true"></i>Đang mở đăng ký</h2><a href="/tournament/index.html?state=REGISTRATION">Tất cả</a></header>
+                    <div class="ha-body" id="reg-list"><div class="ha-skel"></div><div class="ha-skel"></div></div>
+                </section>
+                <!-- UC-42: nhà tài trợ của các giải đang công khai (dữ liệu thật, home.js). Không có nhà tài trợ thì ẩn khối. -->
+                <section class="ha-panel" id="sponsor-band" hidden>
+                    <header class="ha-head"><h2><i class="ti ti-heart-handshake" aria-hidden="true"></i>Nhà tài trợ</h2></header>
+                    <div class="ha-body" id="sponsor-row"></div>
+                </section>
+            </aside>
+
+            <div class="ha-main">
+                <section class="home-section" id="featured">
+                    <div class="sec-head">
+                        <h2>Giải đấu nổi bật</h2>
+                        <div class="d-flex flex-wrap gap-2">
+                            <a class="btn btn-ghost btn-sm" href="/tournament/index.html">Xem tất cả giải</a>
+                            <a class="btn btn-ghost btn-sm" href="/tournament/index.html?state=REGISTRATION" data-hide-roles="ORGANIZER ADMIN">Giải đang mở đăng ký</a>
+                        </div>
+                    </div>
+                    <div id="featured-list"></div>
+                </section>
+
+                <section class="home-section" id="ongoing">
+                    <div class="sec-head">
+                        <h2><span class="live-dot" aria-hidden="true"></span>Đang diễn ra</h2>
+                        <a class="btn btn-ghost btn-sm" href="/tournament/index.html?state=ONGOING">Xem tất cả</a>
+                    </div>
+                    <div class="ht-tours" id="ongoing-list"><div class="ha-skel"></div><div class="ha-skel"></div><div class="ha-skel"></div></div>
+                </section>
+
+                <section class="home-section" id="upcoming">
+                    <div class="sec-head">
+                        <h2>Sắp diễn ra</h2>
+                        <a class="btn btn-ghost btn-sm" href="/tournament/index.html?state=UPCOMING">Xem tất cả</a>
+                    </div>
+                    <div class="ht-tours" id="upcoming-list"><div class="ha-skel"></div><div class="ha-skel"></div><div class="ha-skel"></div></div>
+                </section>
+
+                <section class="home-section">
+                    <div class="sec-head">
+                        <h2>Đội tuyển nổi bật</h2>
+                        <a class="btn btn-ghost btn-sm" href="/team/index.html">Xem tất cả đội</a>
+                    </div>
+                    <div id="teams-list"></div>
+                </section>
+
+                <section class="home-section">
+                    <div class="sec-head">
+                        <h2>Tin tức</h2>
+                        <a class="btn btn-ghost btn-sm" href="/news/index.html">Tất cả tin tức</a>
+                    </div>
+                    <div id="news-root"></div>
+                </section>
             </div>
-        </section>
 
-        <!-- UC-42: nhà tài trợ của các giải đang công khai (dữ liệu thật, home.js). Không có nhà tài trợ thì ẩn cả khu. -->
-        <section class="fullbleed ad-band" id="sponsor-band" hidden>
-            <div class="wrap">
-                <div class="ad-label">Nhà tài trợ các giải đấu</div>
-                <div class="row g-3" id="sponsor-row"></div>
-            </div>
-        </section>
-
-        <section class="home-section" id="featured">
-            <div class="sec-head">
-                <div><div class="eyebrow">Đang diễn ra &amp; sắp tới</div><h2>Giải đấu nổi bật</h2></div>
-                <div class="d-flex flex-wrap gap-2">
-                    <a class="btn btn-ghost" href="/tournament/index.html">Xem tất cả giải</a>
-                    <a class="btn btn-ghost" href="/tournament/index.html?state=REGISTRATION" data-hide-roles="ORGANIZER ADMIN">Giải đang mở đăng ký</a>
-                </div>
-            </div>
-            <div id="featured-list"></div>
-        </section>
-
-        <section class="home-section">
-            <div class="sec-head">
-                <div><div class="eyebrow">Cộng đồng</div><h2>Đội tuyển nổi bật</h2></div>
-                <a class="btn btn-ghost" href="/team/index.html">Xem tất cả đội</a>
-            </div>
-            <div id="teams-list"></div>
-        </section>
-
-        <section class="home-section">
-            <div class="sec-head"><div><div class="eyebrow">Bộ môn thi đấu</div><h2>Các tựa game</h2></div></div>
-            <div class="row g-3" id="games-list"></div>
-        </section>
-
-        <section class="home-section">
-            <div class="sec-head"><div><div class="eyebrow">Cập nhật</div><h2>Tin tức</h2></div></div>
-            <div id="news-root"></div>
-        </section>
+            <aside class="ha-col ha-right" aria-label="Trực tiếp, lịch thi đấu, kết quả và tin mới">
+                <!-- UC-46: kênh đang phát. Không có kênh nào thì hiện trạng thái trống. -->
+                <section class="ha-panel ha-live" id="live-band">
+                    <header class="ha-head"><h2><span class="live-dot" aria-hidden="true"></span>Đang phát trực tiếp</h2></header>
+                    <div class="ha-body" id="live-row"><div class="ha-skel"></div></div>
+                </section>
+                <section class="ha-panel" id="sched-panel">
+                    <header class="ha-head"><h2><i class="ti ti-calendar-event" aria-hidden="true"></i>Lịch thi đấu</h2></header>
+                    <div class="ha-body" id="sched-list"><div class="ha-skel"></div><div class="ha-skel"></div></div>
+                </section>
+                <section class="ha-panel" id="results-panel">
+                    <header class="ha-head"><h2><i class="ti ti-flag-check" aria-hidden="true"></i>Kết quả gần đây</h2></header>
+                    <div class="ha-body" id="results-list"><div class="ha-skel"></div></div>
+                </section>
+                <section class="ha-panel" id="hot-panel">
+                    <header class="ha-head"><h2><i class="ti ti-flame" aria-hidden="true"></i>Tin mới cập nhật</h2><a href="/news/index.html">Tất cả</a></header>
+                    <div class="ha-body" id="hot-list"><div class="ha-skel"></div></div>
+                </section>
+            </aside>
+        </div>
 
         <footer class="fullbleed site-footer">
             <div class="wrap row g-4">
                 <div class="col-12 col-lg-5 foot-brand">
-                    <div class="brand"><span class="mark mark-3d" aria-hidden="true"><span class="mk-stage"><span class="mk"><i class="mk-f mk-front"></i><i class="mk-f mk-back"></i><i class="mk-f mk-l"></i><i class="mk-f mk-r"></i><i class="mk-f mk-t"></i><i class="mk-f mk-b"></i></span><i class="mk-orbit"></i><i class="mk-orbit mk-orbit-2"></i></span><i class="mk-sparks"></i><i class="mk-glint"></i></span><span class="txt"><b>ETOMS</b><span>Esports Platform</span></span></div>
+                    <div class="brand"><span class="mark mark-3d" aria-hidden="true"><span class="mk-stage"><span class="mk"><i class="mk-f mk-front"></i><i class="mk-f mk-back"></i><i class="mk-f mk-l"></i><i class="mk-f mk-r"></i><i class="mk-f mk-t"></i><i class="mk-f mk-b"></i></span><i class="mk-orbit"></i><i class="mk-orbit mk-orbit-2"></i></span><i class="mk-sparks"></i><i class="mk-glint"></i></span><span class="txt"><b>ETOMS</b><span>Thể thao điện tử</span></span></div>
                     <p>Nền tảng tổ chức và vận hành giải đấu thể thao điện tử.</p>
                 </div>
                 <div class="col-6 col-lg-2"><h4>Giải đấu</h4><a href="/tournament/index.html">Danh sách giải</a><a href="/rankings/index.html">Bảng xếp hạng</a><a href="/tournament-setup/index.html" data-hide-roles="GUEST PLAYER ADMIN">Tổ chức giải</a></div>
@@ -111,11 +154,14 @@
     <script src="/js/auth.js?v=tab-20261128"></script>
     <script src="/js/api.js?v=live-20261204"></script>
     <script src="/js/ui.js?v=rt-20261204"></script>
-    <script src="/js/layout.js?v=rt-20261204c"></script>
-    <script src="/js/pages/home.js?v=rt-20261204" defer></script>
+    <script src="/lib/gsap/gsap.min.js"></script>
+    <script src="/lib/gsap/ScrollTrigger.min.js"></script>
+    <script src="/js/layout.js?v=ui3-20261210"></script>
+    <script src="/js/motion.js?v=ui3-20261211c"></script>
+    <script src="/js/pages/home.js?v=ui3-20261212b" defer></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/DRACOLoader.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js" defer></script>
-    <script src="/js/pages/home-hero3d.js?v=dragon-20261123r" defer></script>
+    <script src="/js/pages/home-hero3d.js?v=dragon-20261211" defer></script>
 </body>
 </html>

@@ -5,6 +5,15 @@
 window.StreamChat = (function () {
     var esc = function (s) { return Ui.escapeHtml(s == null ? '' : String(s)); };
     var current = null;   // chỉ một khung đang mở mỗi trang
+    // Icon quà: một bộ icon nét đều (Tabler) + màu riêng từng quà, thay cho emoji (mỗi máy vẽ emoji một kiểu).
+    // Mã quà do máy chủ quy định (StreamChatStore.Gifts); mã lạ thì dùng lại ký tự máy chủ gửi.
+    var GIFT_UI = { HEART: ['heart', '#ff4d6d'], CLAP: ['confetti', '#ffb547'], FIRE: ['flame', '#ff7a1a'],
+        GG: ['device-gamepad-2', '#22d3ee'], TROPHY: ['trophy', '#f4c04f'], ROCKET: ['rocket', '#a78bfa'] };
+    function giftColor(code) { var g = GIFT_UI[code]; return g ? g[1] : '#22d3ee'; }
+    function giftIconHtml(code, fallback) {
+        var g = GIFT_UI[code];
+        return g ? '<i class="ti ti-' + g[0] + '" aria-hidden="true"></i>' : esc(fallback);
+    }
     var wired = false;
 
     // Câu báo cho người dùng: máy chủ trả { ok: false, message } khi từ chối (gửi nhanh quá...); lỗi kết nối của SignalR
@@ -43,8 +52,8 @@ window.StreamChat = (function () {
         wireOnce();
         root.innerHTML =
             '<section class="card-etoms stream-chat">' +
-            '<div class="sc-head"><div class="section-title m-0">Bình luận trực tiếp</div>' +
-            '<span class="sc-gifts-count" title="Số quà người xem đã tặng trong buổi phát">🎁 <b>0</b> quà</span></div>' +
+            '<div class="sc-head"><div class="section-title m-0"><i class="ti ti-message-circle" aria-hidden="true"></i> Bình luận trực tiếp</div>' +
+            '<span class="sc-gifts-count" title="Số quà người xem đã tặng trong buổi phát"><i class="ti ti-gift" aria-hidden="true"></i> <b>0</b> quà</span></div>' +
             '<div class="sc-list" aria-live="polite"><div class="sc-empty">Đang kết nối…</div></div>' +
             '<button type="button" class="sc-new" hidden>Có bình luận mới ↓</button>' +
             '<div class="sc-foot"></div></section>';
@@ -61,24 +70,39 @@ window.StreamChat = (function () {
             var del = state.canModerate && m.kind === 'chat'
                 ? '<button type="button" class="sc-del" data-del="' + Number(m.id) + '" title="Gỡ bình luận" aria-label="Gỡ bình luận">×</button>' : '';
             if (m.kind === 'gift')
-                return '<div class="sc-row sc-gift" data-id="' + Number(m.id) + '"><span class="sc-gift-icon">' + esc(m.giftIcon) + '</span>' +
+                return '<div class="sc-row sc-gift" data-id="' + Number(m.id) + '" style="--gc:' + giftColor(m.giftCode) + '"><span class="sc-gift-icon">' + giftIconHtml(m.giftCode, m.giftIcon) + '</span>' +
                     '<span class="min-w-0"><b>' + esc(m.name) + '</b> ' + esc(m.body) + '</span><span class="sc-time">' + esc(timeText(m.at)) + '</span></div>';
             return '<div class="sc-row" data-id="' + Number(m.id) + '"><span class="sc-avatar">' + Ui.avatarInner(m.avatarUrl, m.name) + '</span>' +
                 '<span class="min-w-0 flex-grow-1"><span class="sc-name">' + esc(m.name) + '</span><span class="sc-time">' + esc(timeText(m.at)) + '</span>' +
                 '<span class="sc-body">' + esc(m.body) + '</span></span>' + del + '</div>';
         }
 
-        function burst(icon) {
+        // Quà vừa tặng bay lên trên khung video. Có GSAP: mỗi icon bay theo đường cong riêng, phóng to rồi mờ dần;
+        // không có GSAP / bật giảm chuyển động: dùng hiệu ứng CSS cũ (.sc-float).
+        function burst(code, fallback) {
             var stage = opts.stage && opts.stage();
             if (!stage) return;
-            for (var i = 0; i < 6; i++) {
+            var gs = window.gsap, calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            var h = stage.clientHeight || 300;
+            for (var i = 0; i < 7; i++) {
                 var f = document.createElement('span');
                 f.className = 'sc-float';
-                f.textContent = icon;
-                f.style.left = (10 + Math.random() * 80) + '%';
-                f.style.animationDelay = (i * 0.12) + 's';
+                f.style.setProperty('--gc', giftColor(code));
+                f.innerHTML = giftIconHtml(code, fallback);
+                f.style.left = (12 + Math.random() * 76) + '%';
                 stage.appendChild(f);
-                setTimeout(function (el) { el.remove(); }.bind(null, f), 2600);
+                if (gs && !calm) {
+                    f.style.animation = 'none';
+                    var drift = (Math.random() - 0.5) * 140;
+                    gs.timeline({ delay: i * 0.09, onComplete: function (el) { el.remove(); }.bind(null, f) })
+                        .fromTo(f, { y: 0, x: 0, scale: 0.4, rotation: (Math.random() - 0.5) * 40, opacity: 0 },
+                            { opacity: 1, scale: 1.15, duration: 0.25, ease: 'back.out(3)' })
+                        .to(f, { y: -h * (0.45 + Math.random() * 0.3), x: drift, rotation: (Math.random() - 0.5) * 70, duration: 1.7, ease: 'power2.out' }, 0.05)
+                        .to(f, { opacity: 0, scale: 0.8, duration: 0.6, ease: 'power1.in' }, 1.15);
+                } else {
+                    f.style.animationDelay = (i * 0.12) + 's';
+                    setTimeout(function (el) { el.remove(); }.bind(null, f), 2600);
+                }
             }
         }
 
@@ -91,11 +115,11 @@ window.StreamChat = (function () {
                     '">Đăng nhập</a> để bình luận và tặng quà.</div>';
             }
             return '<div class="sc-giftbar" role="group" aria-label="Tặng quà (miễn phí)">' + info.gifts.map(function (g) {
-                return '<button type="button" class="sc-giftbtn" data-gift="' + esc(g.code) + '" title="' + esc(g.label) + ' (miễn phí)">' + esc(g.icon) + '</button>';
+                return '<button type="button" class="sc-giftbtn" data-gift="' + esc(g.code) + '" style="--gc:' + giftColor(g.code) + '" title="' + esc(g.label) + ' (miễn phí)" aria-label="Tặng ' + esc(g.label) + '">' + giftIconHtml(g.code, g.icon) + '</button>';
             }).join('') + '</div>' +
                 '<form class="sc-form" autocomplete="off"><input class="input" name="body" maxlength="' + Number(info.maxLength || 200) +
                 '" placeholder="Viết bình luận…" aria-label="Nội dung bình luận" />' +
-                '<button class="btn btn-primary btn-sm" type="submit">Gửi</button></form><div class="sc-err" aria-live="polite"></div>';
+                '<button class="btn btn-primary btn-sm" type="submit"><i class="ti ti-send" aria-hidden="true"></i> Gửi</button></form><div class="sc-err" aria-live="polite"></div>';
         }
 
         function showErr(msg) {
@@ -159,7 +183,7 @@ window.StreamChat = (function () {
                     var msgs = info.messages || [];
                     msgs.forEach(function (m) { state.ids[m.id] = 1; });
                     list.innerHTML = msgs.length ? msgs.map(rowHtml).join('')
-                        : '<div class="sc-empty">' + (info.open ? 'Chưa có bình luận. Hãy là người đầu tiên!' : 'Chưa có bình luận.') + '</div>';
+                        : '<div class="sc-empty"><i class="ti ti-messages" aria-hidden="true"></i><span>' + (info.open ? 'Chưa có bình luận. Hãy là người đầu tiên!' : 'Chưa có bình luận.') + '</span></div>';
                     // Giữ nội dung đang gõ khi kết nối lại.
                     var typed = foot.querySelector('input[name=body]');
                     var keep = typed ? typed.value : '';
@@ -180,8 +204,10 @@ window.StreamChat = (function () {
                 var empty = list.querySelector('.sc-empty');
                 if (empty) empty.remove();
                 list.insertAdjacentHTML('beforeend', rowHtml(m));
+                var fresh = list.lastElementChild;   // tin mới trượt vào nhẹ
+                if (live && fresh && window.gsap) window.gsap.from(fresh, { opacity: 0, y: 10, duration: 0.35, ease: 'power3.out', clearProps: 'opacity,transform' });
                 while (list.children.length > 80) list.firstElementChild.remove();
-                if (m.kind === 'gift') { countEl.textContent = Number(countEl.textContent || 0) + 1; if (live) burst(m.giftIcon); }
+                if (m.kind === 'gift') { countEl.textContent = Number(countEl.textContent || 0) + 1; if (live) burst(m.giftCode, m.giftIcon); }
                 if (stick) toBottom(); else newBtn.hidden = false;
             },
             remove: function (id) {
