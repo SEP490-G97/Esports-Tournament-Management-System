@@ -1,5 +1,5 @@
-// Hiệu ứng 3D cho hero trang chủ: rồng vàng bay lượn (Three.js, thân rồng dựng từ hình học cơ bản,
-// không cần model ngoài), hạt lửa theo đuôi, sao nền, camera lắc theo chuột, ô thống kê nghiêng 3D.
+// Hiệu ứng 3D cho hero trang chủ: rồng (model /models/dragon.glb, Three.js) bay lượn, hạt lửa theo đuôi,
+// sao nền, camera lắc theo chuột, ô thống kê nghiêng 3D. (10/12: bỏ rồng dựng tay từ hình học cơ bản.)
 // Tự tắt khi: không có WebGL, người dùng bật "giảm chuyển động", hoặc hero cuộn khỏi màn hình.
 
 // ===== Ô thống kê nghiêng theo chuột (không cần WebGL) =====
@@ -36,7 +36,6 @@
     renderer.setClearColor(0x000000, 0);
 
     var isMobile = window.innerWidth < 720;
-    var SEGMENTS = isMobile ? 46 : 72;
     var PARTICLES = isMobile ? 160 : 380;
     var STARS = isMobile ? 220 : 520;
 
@@ -96,95 +95,12 @@
         }), true, 'catmullrom', 0.55);
     }
     buildPath(2.7);
-
-    // --- Vật liệu ---
-    var matBody = new THREE.MeshStandardMaterial({ color: 0xc98f1c, metalness: 0.85, roughness: 0.3, emissive: 0x3a2203, emissiveIntensity: 0.45 });
-    var matBelly = new THREE.MeshStandardMaterial({ color: 0xe3b24a, metalness: 0.7, roughness: 0.38, emissive: 0x2e1d05, emissiveIntensity: 0.35 });
-    var matFin = new THREE.MeshStandardMaterial({ color: 0x2744d8, metalness: 0.2, roughness: 0.55, emissive: 0x1230e0, emissiveIntensity: 1.1, transparent: true, opacity: 0.9, side: THREE.DoubleSide });
-    var matEye = new THREE.MeshBasicMaterial({ color: 0x9bf3ff });
-    var matHorn = new THREE.MeshStandardMaterial({ color: 0xf0cf7a, metalness: 0.6, roughness: 0.45, emissive: 0x4a3208, emissiveIntensity: 0.4 });
-
-    var geoBody = new THREE.SphereGeometry(1, 14, 12);
-    var geoFin = new THREE.ConeGeometry(0.5, 1, 4);
-    var geoHorn = new THREE.ConeGeometry(0.16, 0.9, 6);
-
-    // --- Thân rồng: mỗi đốt là một Group (quay theo đường bay), bên trong là ellipsoid + vây lưng ---
-    var dragon = new THREE.Group();
-    scene.add(dragon);
-    var segs = [];
-    for (var i = 0; i < SEGMENTS; i++) {
-        var k = i / (SEGMENTS - 1);
-        var r = 0.46 * Math.pow(1 - k, 0.8) + 0.06;
-        var g = new THREE.Group();
-        var body = new THREE.Mesh(geoBody, i % 3 === 0 ? matBelly : matBody);
-        body.scale.set(r, r * 0.9, r * 1.7);
-        g.add(body);
-        if (i > 3 && i % 3 === 0 && i < SEGMENTS - 5) {
-            var fin = new THREE.Mesh(geoFin, matFin);
-            var fh = 0.5 * (1 - k) + 0.1;
-            fin.scale.set(r * 0.5, fh, r * 0.3);
-            fin.position.set(0, r * 0.8 + fh * 0.45, 0);
-            fin.rotation.y = Math.PI / 4;
-            fin.rotation.x = -0.35;
-            g.add(fin);
-        }
-        if (i === 10 || i === 26) {
-            // Chân nhỏ hai bên, xòe ra như vây
-            var pawL = new THREE.Mesh(geoFin, matFin), pawR = new THREE.Mesh(geoFin, matFin);
-            pawL.scale.set(r * 0.35, r * 1.6, r * 0.35); pawR.scale.copy(pawL.scale);
-            pawL.position.set(-r * 0.9, -r * 0.5, 0); pawR.position.set(r * 0.9, -r * 0.5, 0);
-            pawL.rotation.z = 0.9; pawR.rotation.z = -0.9;
-            g.add(pawL); g.add(pawR);
-        }
-        dragon.add(g);
-        segs.push({ g: g, r: r });
-    }
-
-    // --- Đầu rồng: mõm, sừng, mắt, râu, bờm ---
-    var head = segs[0].g;
-    var hr = segs[0].r;
-    var snout = new THREE.Mesh(geoBody, matBody);
-    snout.scale.set(hr * 0.72, hr * 0.55, hr * 1.1);
-    snout.position.set(0, -hr * 0.15, hr * 1.35);
-    head.add(snout);
-    var jaw = new THREE.Mesh(geoBody, matBelly);
-    jaw.scale.set(hr * 0.6, hr * 0.28, hr * 0.95);
-    jaw.position.set(0, -hr * 0.5, hr * 1.2);
-    head.add(jaw);
-    [-1, 1].forEach(function (s) {
-        var horn = new THREE.Mesh(geoHorn, matHorn);
-        horn.scale.setScalar(hr * 1.2);
-        horn.position.set(s * hr * 0.45, hr * 0.75, -hr * 0.35);
-        horn.rotation.x = -0.9; horn.rotation.z = -s * 0.35;
-        head.add(horn);
-        var eye = new THREE.Mesh(geoBody, matEye);
-        eye.scale.setScalar(hr * 0.13);
-        eye.position.set(s * hr * 0.5, hr * 0.22, hr * 0.85);
-        head.add(eye);
-        var eyeGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0x7fe9ff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }));
-        eyeGlow.scale.setScalar(hr * 0.75);
-        eyeGlow.position.copy(eye.position);
-        head.add(eyeGlow);
-        // Râu: ống cong mảnh
-        var whisker = new THREE.Mesh(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(
-            new THREE.Vector3(s * hr * 0.35, -hr * 0.2, hr * 1.9),
-            new THREE.Vector3(s * hr * 1.6, -hr * 0.1, hr * 1.4),
-            new THREE.Vector3(s * hr * 2.3, hr * 0.5, hr * 0.2)), 12, hr * 0.035, 5, false), matHorn);
-        head.add(whisker);
-        // Bờm sau gáy
-        for (var m = 0; m < 3; m++) {
-            var mane = new THREE.Mesh(geoFin, matFin);
-            mane.scale.set(hr * 0.3, hr * 1.1 - m * 0.08, hr * 0.3);
-            mane.position.set(s * hr * (0.25 + m * 0.3), hr * 0.5 - m * 0.12, -hr * 0.7);
-            mane.rotation.x = -1.3; mane.rotation.z = -s * (0.4 + m * 0.25);
-            head.add(mane);
-        }
-    });
     var headHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffcf6e, transparent: true, opacity: 0.32, blending: THREE.AdditiveBlending, depthWrite: false }));
     headHalo.scale.setScalar(3.2);
+    headHalo.visible = false;   // chỉ hiện cùng rồng (sau khi nạp xong model)
     scene.add(headHalo);
 
-    // --- Model rồng thật (.glb) nếu có: canvas data-model="/models/dragon.glb". Nạp xong thì ẩn rồng dựng tay.
+    // --- Model rồng thật (.glb) nếu có: canvas data-model="/models/dragon.glb". 10/12: bỏ rồng dựng tay (hiện lúc đang tải rồi biến mất) — chỉ còn rồng model, nạp xong thì bật ra mượt.
     // data-forward: trục mặt trước của model (z | -z | x | -x), data-size: chiều dài mong muốn (đơn vị cảnh).
     var modelPivot = null, mixer = null, modelBack = new THREE.Vector3();
     (function loadModel() {
@@ -218,9 +134,13 @@
                     var clip = gltf.animations.find(function (a) { return /fly|idle|flap/i.test(a.name); }) || gltf.animations[0];
                     mixer.clipAction(clip).play();
                 }
-                dragon.visible = false;
-            }, undefined, function () { /* lỗi nạp model: giữ rồng dựng tay */ });
-        }).catch(function () { /* không có file: giữ rồng dựng tay */ });
+                headHalo.visible = true;
+                if (window.gsap) {   // rồng "bật" ra: phóng to từ một điểm, quầng sáng hiện dần
+                    window.gsap.fromTo(modelPivot.scale, { x: 0.01, y: 0.01, z: 0.01 }, { x: 1, y: 1, z: 1, duration: 1.3, ease: 'back.out(1.7)' });
+                    window.gsap.from(headHalo.scale, { x: 0.01, y: 0.01, duration: 1.1, ease: 'power3.out' });
+                }
+            }, undefined, function () { /* lỗi nạp model: không có rồng, chỉ còn sao nền */ });
+        }).catch(function () { /* không có file: không có rồng */ });
     })();
 
     // --- Hạt lửa theo thân/đuôi ---
@@ -275,20 +195,38 @@
     resize();
     if ('ResizeObserver' in window) new ResizeObserver(resize).observe(hero); else window.addEventListener('resize', resize);
 
-    // --- Chuột: camera lắc nhẹ, rồng ngẩng theo ---
-    var mouse = { x: 0, y: 0 };
-    hero.addEventListener('mousemove', function (e) {
+    // --- Chuột: camera lắc nhẹ; rồng bay theo con trỏ, đứng yên lâu thì rồng "nghịch" lượn vòng quanh ---
+    // Ba chế độ: PATH (không có chuột: bay theo quỹ đạo), FOLLOW (chuột đang di: lượn cạnh con trỏ, lùi ra sau
+    // để không che chữ), PLAY (chuột đứng yên > IDLE_PLAY giây: vòng quanh con trỏ, nhào lộn xoay thân).
+    var mouse = { x: 0, y: 0 }, mouseIn = false, lastMove = -99;
+    var IDLE_PLAY = 2.2;
+    var ndc = new THREE.Vector2(), ray = new THREE.Raycaster(), plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+    var cursorW = new THREE.Vector3(4, 1, 0);
+    hero.addEventListener('pointermove', function (e) {
+        if (e.pointerType && e.pointerType !== 'mouse') return;   // cảm ứng: giữ quỹ đạo, không đuổi theo ngón tay
         var r = hero.getBoundingClientRect();
         mouse.x = ((e.clientX - r.left) / r.width - 0.5) * 2;
         mouse.y = ((e.clientY - r.top) / r.height - 0.5) * 2;
+        mouseIn = true;
+        lastMove = clock.elapsedTime;
     });
-    hero.addEventListener('mouseleave', function () { mouse.x = 0; mouse.y = 0; });
+    hero.addEventListener('mouseleave', function () { mouse.x = 0; mouse.y = 0; mouseIn = false; });
 
     // --- Vòng vẽ ---
     var clock = new THREE.Clock();
     var t = 0, running = false, raf = 0;
-    var SPACING = isMobile ? 0.0058 : 0.0038;
     var tmp = new THREE.Vector3(), ahead = new THREE.Vector3();
+    var goal = new THREE.Vector3(), prevPos = new THREE.Vector3(), vel = new THREE.Vector3(), faceDir = new THREE.Vector3(1, 0, 0);
+    var placed = false, mode = 'path', playStart = 0, roll = 0, rollFrom = -1, emitBoost = 1;
+
+    function setMode(m, time) {
+        if (m === mode) return;
+        mode = m;
+        if (m === 'play') {
+            playStart = time; rollFrom = time + 0.6;   // vào chế độ nghịch: nhào lộn ngay một vòng
+            if (window.gsap) window.gsap.fromTo(headHalo.scale, { x: 3.2, y: 3.2 }, { x: 5.2, y: 5.2, duration: 0.35, ease: 'power2.out', yoyo: true, repeat: 1 });
+        }
+    }
 
     function frame() {
         if (!running) return;
@@ -297,52 +235,80 @@
         var time = clock.elapsedTime;
         t = (t + dt * 0.052) % 1;
 
-        for (var i = 0; i < SEGMENTS; i++) {
-            var u = ((t - i * SPACING) % 1 + 1) % 1;
-            var seg = segs[i];
-            path.getPointAt(u, seg.g.position);
-            // Gợn sóng dọc thân, mạnh dần về đuôi
-            var wave = Math.sin(time * 3.2 - i * 0.38) * 0.14 * (0.25 + 0.75 * i / SEGMENTS);
-            seg.g.position.y += wave;
-            seg.g.position.x += Math.cos(time * 2.4 - i * 0.31) * 0.06 * (i / SEGMENTS);
-            if (i === 0) {
-                path.getPointAt((u + 0.012) % 1, ahead);
-                ahead.y += Math.sin(time * 3.2 + 0.4) * 0.14 * 0.25;
-                seg.g.lookAt(ahead);
-            } else {
-                seg.g.lookAt(segs[i - 1].g.position);
-            }
-        }
-        // Model rồng thật: di chuyển theo đường bay, cập nhật animation
         if (modelPivot) {
-            path.getPointAt(t, modelPivot.position);
-            modelPivot.position.y += Math.sin(time * 2.2) * 0.25;
-            path.getPointAt((t + 0.015) % 1, ahead);
-            ahead.y += Math.sin(time * 2.2 + 0.3) * 0.25;
+            // Điểm chuột trên mặt phẳng z = 0 (hệ toạ độ cảnh)
+            if (mouseIn) {
+                ndc.set(mouse.x, -mouse.y);
+                ray.setFromCamera(ndc, camera);
+                ray.ray.intersectPlane(plane, cursorW);
+            }
+            var idle = time - lastMove;
+            setMode(!mouseIn ? 'path' : (idle > IDLE_PLAY ? 'play' : 'follow'), time);
+
+            var k, vmax;
+            if (mode === 'path') {
+                path.getPointAt(t, goal);
+                goal.y += Math.sin(time * 2.2) * 0.25;
+                k = 3.2; vmax = 9;
+            } else if (mode === 'follow') {
+                // Lượn cạnh con trỏ (phía trong hero), lùi ra sau một chút; nhấp nhô nhẹ
+                var side = cursorW.x > 0 ? -1 : 1;
+                goal.set(cursorW.x + side * 1.5, cursorW.y + 0.7 + Math.sin(time * 2.6) * 0.3, -1.6 + Math.sin(time * 1.3) * 0.4);
+                k = 2.4; vmax = 11;
+            } else {
+                // Nghịch: vòng quanh con trỏ theo hình số 8 có chiều sâu, nhanh dần rồi ổn định
+                var a = (time - playStart) * (1.9 + Math.min(time - playStart, 3) * 0.12);
+                goal.set(cursorW.x + Math.cos(a) * 2.5, cursorW.y + Math.sin(a * 2) * 1.0 + 0.3, Math.sin(a) * 2.2 - 0.6);
+                k = 4.5; vmax = 14;
+                if (time > rollFrom + 3.6) rollFrom = time;   // cứ ~3,6 s lại xoay thân một vòng
+            }
+
+            if (!placed) { path.getPointAt(t, modelPivot.position); placed = true; }
+            prevPos.copy(modelPivot.position);
+            // Lò xo mũ: đuổi theo đích mượt, giới hạn tốc độ để không giật khi đổi chế độ
+            tmp.copy(goal).sub(modelPivot.position).multiplyScalar(1 - Math.exp(-dt * k));
+            var step = vmax * dt;
+            if (tmp.length() > step) tmp.setLength(step);
+            modelPivot.position.add(tmp);
+            vel.copy(modelPivot.position).sub(prevPos).divideScalar(Math.max(dt, 1e-4));
+
+            // Hướng mặt: theo vận tốc; gần như đứng yên thì quay đầu nhìn về con trỏ (tò mò)
+            var speed = vel.length();
+            if (speed > 0.6) ahead.copy(vel).normalize();
+            else if (mode !== 'path') ahead.copy(cursorW).sub(modelPivot.position).normalize();
+            else ahead.copy(faceDir);
+            faceDir.lerp(ahead, 1 - Math.exp(-dt * 5)).normalize();
+            ahead.copy(modelPivot.position).add(faceDir);
             modelPivot.lookAt(ahead);
-            if (mixer) mixer.update(dt);
+
+            // Xoay thân (barrel roll) trong chế độ nghịch, nghiêng theo cua ở các chế độ khác
+            var rollT = (time - rollFrom) / 0.9;
+            if (mode === 'play' && rollT >= 0 && rollT <= 1) roll = (1 - Math.pow(1 - rollT, 3)) * Math.PI * 2;
+            else {
+                roll = Math.atan2(Math.sin(roll), Math.cos(roll));   // đưa về [-π, π] sau mỗi vòng nhào lộn
+                roll += (THREE.MathUtils.clamp(-vel.x * 0.06, -0.5, 0.5) - roll) * (1 - Math.exp(-dt * 4));
+            }
+            modelPivot.rotateZ(roll);
+
+            emitBoost = mode === 'play' ? 1.8 : 1;
+            if (mixer) mixer.update(dt * (mode === 'play' ? 1.6 : mode === 'follow' ? 1.2 : 1));
             modelPivot.getWorldDirection(modelBack).multiplyScalar(-1);
         }
-        var headPos = modelPivot ? modelPivot.position : head.position;
-        headLight.position.copy(headPos);
-        headLight.intensity = 1.2 + Math.sin(time * 5) * 0.3;
-        headHalo.position.copy(headPos);
+        if (modelPivot) {
+            headLight.position.copy(modelPivot.position);
+            headHalo.position.copy(modelPivot.position);
+        }
+        headLight.intensity = modelPivot ? 1.2 + Math.sin(time * 5) * 0.3 : 0;
         headHalo.material.opacity = (document.documentElement.getAttribute('data-theme') === 'light' ? 0.18 : 0.3) + Math.sin(time * 5) * 0.05;
 
         // Hạt lửa
         for (var p = 0; p < PARTICLES; p++) {
             var o = p * 3;
-            pLife[p] -= dt;
+            pLife[p] -= dt * emitBoost;
             if (pLife[p] <= 0) {
-                var spread;
-                if (modelPivot) {
-                    tmp.copy(modelPivot.position).addScaledVector(modelBack, Math.random() * 2.5);
-                    spread = 0.9;
-                } else {
-                    var src = segs[6 + Math.floor(Math.random() * (SEGMENTS - 6))];
-                    tmp.copy(src.g.position);
-                    spread = src.r;
-                }
+                if (!modelPivot) { pCol[o] = pCol[o + 1] = pCol[o + 2] = 0; continue; }   // chưa có rồng: chưa phun lửa
+                var spread = 0.9;
+                tmp.copy(modelPivot.position).addScaledVector(modelBack, Math.random() * 2.5);
                 pPos[o] = tmp.x + (Math.random() - 0.5) * spread;
                 pPos[o + 1] = tmp.y + (Math.random() - 0.5) * spread;
                 pPos[o + 2] = tmp.z + (Math.random() - 0.5) * spread;

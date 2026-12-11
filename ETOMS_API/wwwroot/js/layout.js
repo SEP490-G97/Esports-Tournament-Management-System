@@ -960,7 +960,7 @@
     }
 
     // Đổi số này mỗi khi sửa partials/*.html để trình duyệt không dùng bản menu cũ đã nhớ.
-    var PARTIAL_VERSION = 'adm3-20261118';
+    var PARTIAL_VERSION = 'ui3-20261210';
     async function injectPartial(url, targetId) {
         var target = document.getElementById(targetId);
         if (!target) return;
