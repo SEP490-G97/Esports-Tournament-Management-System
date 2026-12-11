@@ -434,6 +434,10 @@ app.UseStaticFiles(new StaticFileOptions
             ctx.Context.Response.Headers.CacheControl = "public, max-age=604800";
         else if (ctx.Context.Request.Path.StartsWithSegments("/images"))
             ctx.Context.Response.Headers.CacheControl = "public, max-age=3600";
+        // Thư viện bên thứ ba (/lib: Tabler, Bootstrap, GSAP, font icon) và model 3D (/models) gần như không đổi nhưng
+        // không gắn ?v= → trước đây mỗi lần chuyển trang trình duyệt hỏi lại ~6–8 tệp. Giữ 7 ngày (đổi thư viện thì đổi tên thư mục/tệp).
+        else if (ctx.Context.Request.Path.StartsWithSegments("/lib") || ctx.Context.Request.Path.StartsWithSegments("/models"))
+            ctx.Context.Response.Headers.CacheControl = "public, max-age=604800";
     }
 });
 app.UseHttpsRedirection();

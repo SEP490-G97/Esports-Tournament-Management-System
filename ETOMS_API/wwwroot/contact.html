@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Liên hệ · ETOMS</title>
+    <title>Trung tâm hỗ trợ · ETOMS</title>
     <script src="/js/theme-init.js?v=ui3-20261210b"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -11,17 +11,120 @@
     <link rel="stylesheet" href="/lib/tabler/css/tabler.min.css" />
     <link rel="stylesheet" href="/lib/tabler-icons/tabler-icons.min.css" />
     <link rel="stylesheet" href="/css/site.css?v=rt-20261204c" />
-    <link rel="stylesheet" href="/css/etoms-ui.css?v=ui3-20261212g" />
+    <link rel="stylesheet" href="/css/etoms-ui.css?v=ui3-20261214b" />
 </head>
 <body>
     <div id="site-header"></div>
 
-    <main class="container-etoms legal-page">
-        <div class="page-head">
-            <h1>Liên hệ</h1>
-            <p>Chọn đúng kênh để được xử lý nhanh nhất.</p>
-        </div>
+    <main class="container-etoms legal-page sc-page">
+        <header class="sc-hero">
+            <h1>Trung tâm hỗ trợ</h1>
+            <p>Hướng dẫn tham gia giải, lập đội, ngày thi đấu và các câu hỏi thường gặp trên ETOMS.</p>
+            <nav class="sc-jump" aria-label="Đi tới mục">
+                <a href="#huong-dan"><i class="ti ti-route" aria-hidden="true"></i>Hướng dẫn</a>
+                <a href="#hoi-dap"><i class="ti ti-help-circle" aria-hidden="true"></i>Câu hỏi thường gặp</a>
+                <a href="#lien-he"><i class="ti ti-mail" aria-hidden="true"></i>Liên hệ</a>
+            </nav>
+        </header>
 
+        <section id="huong-dan" class="sc-section">
+            <h2 class="sc-h2">Hướng dẫn nhanh</h2>
+            <div class="sc-guides">
+                <article class="sc-guide">
+                    <div class="sc-guide-ic"><i class="ti ti-users-group" aria-hidden="true"></i></div>
+                    <h3>Lập đội tuyển</h3>
+                    <ol>
+                        <li>Tạo tài khoản và đăng nhập.</li>
+                        <li>Khởi tạo đội — bạn là đội trưởng.</li>
+                        <li>Gửi mã mời cho đồng đội; họ gia nhập bằng mã đó.</li>
+                        <li>Thiếu người thì đăng tin ở mục Tìm đội · Tìm người.</li>
+                    </ol>
+                    <div class="sc-guide-links">
+                        <a class="btn btn-ghost btn-sm" href="/team/create.html">Khởi tạo đội</a>
+                        <a class="btn btn-ghost btn-sm" href="/team/join.html">Gia nhập bằng mã mời</a>
+                    </div>
+                </article>
+                <article class="sc-guide">
+                    <div class="sc-guide-ic"><i class="ti ti-clipboard-check" aria-hidden="true"></i></div>
+                    <h3>Đăng ký giải đấu</h3>
+                    <ol>
+                        <li>Đội trưởng mở một giải đang mở đăng ký và bấm Đăng ký.</li>
+                        <li>Chọn vai trò cho từng thành viên; có thể lưu nháp để hoàn tất sau.</li>
+                        <li>Giải có lệ phí: chuyển khoản theo hướng dẫn của Ban tổ chức rồi nộp minh chứng.</li>
+                        <li>Theo dõi trạng thái đơn ở mục Đơn của tôi.</li>
+                    </ol>
+                    <div class="sc-guide-links">
+                        <a class="btn btn-ghost btn-sm" href="/tournament/index.html?state=REGISTRATION">Giải đang mở đăng ký</a>
+                        <a class="btn btn-ghost btn-sm" href="/registration/mine.html">Đơn của tôi</a>
+                    </div>
+                </article>
+                <article class="sc-guide">
+                    <div class="sc-guide-ic"><i class="ti ti-device-gamepad-2" aria-hidden="true"></i></div>
+                    <h3>Ngày thi đấu</h3>
+                    <ol>
+                        <li>Xem lịch trận của đội ở trang giải.</li>
+                        <li>Điểm danh trước giờ thi đấu.</li>
+                        <li>Sau trận, hai đội báo cáo tỉ số độc lập, không thấy báo cáo của nhau.</li>
+                        <li>Hai bản khớp thì kết quả được ghi nhận; lệch thì chuyển thành tranh chấp.</li>
+                    </ol>
+                    <div class="sc-guide-links">
+                        <a class="btn btn-ghost btn-sm" href="/tournament/index.html">Tìm giải của bạn</a>
+                    </div>
+                </article>
+                <article class="sc-guide">
+                    <div class="sc-guide-ic"><i class="ti ti-building-stadium" aria-hidden="true"></i></div>
+                    <h3>Tổ chức giải</h3>
+                    <ol>
+                        <li>Gửi đơn xin làm Ban tổ chức trong hồ sơ cá nhân.</li>
+                        <li>Quản trị viên duyệt và cấp tài khoản Ban tổ chức riêng.</li>
+                        <li>Đăng ký hoặc tham gia một đơn vị tổ chức.</li>
+                        <li>Tạo giải, mở đăng ký và duyệt đơn của các đội.</li>
+                    </ol>
+                    <div class="sc-guide-links">
+                        <a class="btn btn-ghost btn-sm" href="/profile/index.html">Hồ sơ cá nhân</a>
+                        <a class="btn btn-ghost btn-sm" href="/organization/index.html">Đơn vị tổ chức</a>
+                    </div>
+                </article>
+            </div>
+        </section>
+
+        <section id="hoi-dap" class="sc-section">
+            <h2 class="sc-h2">Câu hỏi thường gặp</h2>
+            <div class="sc-faq">
+                <details>
+                    <summary>ETOMS có tự lấy tỉ số từ trò chơi không?</summary>
+                    <p>Không. ETOMS không kết nối với hệ thống của nhà phát hành. Tỉ số do hai đội báo cáo độc lập sau trận; khi có tranh chấp, trọng tài hoặc Ban tổ chức phân xử dựa trên bằng chứng.</p>
+                </details>
+                <details>
+                    <summary>Lệ phí giải đấu được thanh toán ở đâu?</summary>
+                    <p>ETOMS không thu tiền và không có cổng thanh toán. Đội chuyển khoản theo hướng dẫn của Ban tổ chức, sau đó nộp minh chứng trong đơn đăng ký để Ban tổ chức đối soát.</p>
+                </details>
+                <details>
+                    <summary>Hai đội báo cáo tỉ số khác nhau thì sao?</summary>
+                    <p>Trận chuyển sang trạng thái tranh chấp. Mỗi đội có thể nộp bằng chứng (ảnh chụp, video); trọng tài hoặc Ban tổ chức xem xét và ra quyết định ngay trong hệ thống.</p>
+                </details>
+                <details>
+                    <summary>Tôi không đồng ý với kết quả một trận đấu?</summary>
+                    <p>Mở tranh chấp ở trang chi tiết trận đấu, ghi rõ lý do và đính kèm bằng chứng. Kết quả phân xử được thông báo cho cả hai đội.</p>
+                </details>
+                <details>
+                    <summary>Đội còn thiếu người, tìm thành viên ở đâu?</summary>
+                    <p>Đội trưởng đăng tin ở mục <a href="/free-agent/index.html">Tìm đội · Tìm người</a>; người chơi chưa có đội cũng có thể xem tin và liên hệ.</p>
+                </details>
+                <details>
+                    <summary>Quên mật khẩu?</summary>
+                    <p>Dùng trang <a href="/auth/forget-password.html">Quên mật khẩu</a>: nhập email tài khoản, hệ thống gửi liên kết đặt lại mật khẩu có hiệu lực 30 phút.</p>
+                </details>
+                <details>
+                    <summary>Làm sao để trở thành Ban tổ chức?</summary>
+                    <p>Tài khoản tuyển thủ gửi đơn xin làm Ban tổ chức trong hồ sơ cá nhân. Quản trị viên duyệt và cấp một tài khoản Ban tổ chức riêng để tạo và quản lý giải.</p>
+                </details>
+            </div>
+        </section>
+
+        <section id="lien-he" class="sc-section">
+            <h2 class="sc-h2">Liên hệ</h2>
+            <p class="sc-lead">Chọn đúng kênh để được xử lý nhanh nhất.</p>
         <div class="row g-3">
             <div class="col-12 col-md-6"><section class="card-etoms h-100"><div class="body">
                 <div class="ov-h">Vấn đề trong một trận đấu</div>
@@ -47,7 +150,7 @@
                 <a class="btn btn-ghost btn-sm" href="/profile/index.html">Mở hồ sơ cá nhân</a>
             </div></section></div>
         </div>
-
+        </section>
     </main>
 
     <div id="confirm-modal-root"></div>
@@ -57,7 +160,7 @@
     <script src="/js/ui.js?v=rt-20261204"></script>
     <script src="/lib/gsap/gsap.min.js"></script>
     <script src="/lib/gsap/ScrollTrigger.min.js"></script>
-    <script src="/js/layout.js?v=ui3-20261210"></script>
-    <script src="/js/motion.js?v=ui3-20261211c"></script>
+    <script src="/js/layout.js?v=ui3-20261213c"></script>
+    <script src="/js/motion.js?v=ui3-20261213b"></script>
 </body>
 </html>

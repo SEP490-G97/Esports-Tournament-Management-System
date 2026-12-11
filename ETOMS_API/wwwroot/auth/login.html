@@ -11,13 +11,24 @@
     <link rel="stylesheet" href="/lib/tabler/css/tabler.min.css" />
     <link rel="stylesheet" href="/lib/tabler-icons/tabler-icons.min.css" />
     <link rel="stylesheet" href="/css/site.css?v=rt-20261204c" />
-    <link rel="stylesheet" href="/css/etoms-ui.css?v=ui3-20261212g" />
+    <link rel="stylesheet" href="/css/etoms-ui.css?v=ui3-20261214b" />
     <link rel="stylesheet" href="/css/loginpage.css?v=hint-20261128" />
 </head>
 <body>
     <div id="site-header"></div>
 
-    <main class="container-etoms">
+    <main class="container-etoms auth-stage">
+        <div class="as-split">
+            <section class="as-visual" aria-hidden="true">
+                <div class="as-fallback"></div>
+                <canvas id="as-3d" data-mode="trophy"></canvas>
+                <div class="as-copy">
+                    <img class="as-logo" src="/images/logo-etoms.svg" alt="" width="64" height="64">
+                    <h2 class="as-title">Đấu trường của <span>nhà vô địch</span></h2>
+                    <p class="as-sub">Đăng ký giải, thi đấu, báo cáo kết quả và theo dõi hành trình tới ngôi vương.</p>
+                </div>
+            </section>
+            <div class="as-form">
         <div class="login-wrap">
             <div class="login-card">
                 <div class="login-head">
@@ -75,6 +86,8 @@
                 </div>
             </div>
         </div>
+            </div>
+        </div>
     </main>
 
     <div id="confirm-modal-root"></div>
@@ -86,8 +99,8 @@
     <script src="/js/ui.js?v=rt-20261204"></script>
     <script src="/lib/gsap/gsap.min.js"></script>
     <script src="/lib/gsap/ScrollTrigger.min.js"></script>
-    <script src="/js/layout.js?v=ui3-20261210"></script>
-    <script src="/js/motion.js?v=ui3-20261211c"></script>
+    <script src="/js/layout.js?v=ui3-20261213c"></script>
+    <script src="/js/motion.js?v=ui3-20261213b"></script>
     <script src="/js/pages/login.js?v=av-20261128"></script>
     <script>
                 // Hiện / ẩn mật khẩu
@@ -102,5 +115,7 @@
                     });
                 })();
     </script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" defer></script>
+    <script src="/js/auth-stage3d.js?v=as-20261214a" defer></script>
 </body>
 </html>

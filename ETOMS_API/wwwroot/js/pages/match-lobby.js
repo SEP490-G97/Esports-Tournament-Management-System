@@ -49,8 +49,10 @@ window.MatchLobby = (function () {
         var max = data ? data.maxLength : 1000;
         var n = input.value.trim().length;
         var c = document.getElementById('lobby-count');
-        c.textContent = n + '/' + max;
-        c.classList.toggle('text-danger-etoms', n > max);
+        // Góp ý 12/12: không hiện bộ đếm thường trực — chỉ báo khi tin nhắn đã tới / vượt giới hạn
+        c.textContent = n > max ? 'Tin nhắn vượt quá ' + max + ' ký tự' : 'Đã đạt giới hạn ' + max + ' ký tự';
+        c.hidden = n < max;
+        c.classList.toggle('text-danger-etoms', n >= max);
     }
 
     function render(d) {
