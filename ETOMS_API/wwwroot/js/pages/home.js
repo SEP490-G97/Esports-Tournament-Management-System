@@ -229,7 +229,12 @@
         // logo theo tên game: thẻ giải ở "Đang diễn ra"/"Sắp diễn ra" dùng khi giải chưa có ảnh bìa riêng
         var known = Object.keys(gameLogos).length;
         (list || []).forEach(function (g) { var u = Ui.safeUrl(g.logoUrl); if (u) gameLogos[g.title] = u; });
-        if (!known && Object.keys(gameLogos).length) renderTourSections();
+        if (!known && Object.keys(gameLogos).length) {
+            renderTourSections();
+            // thẻ giải nổi bật ở hero đang dùng logo ETOMS dự phòng vì logo game chưa về: vẽ lại (giữ nguyên giải đang xem)
+            var fb = document.querySelector("#hero-spot .hx-spot-cover.is-fallback");
+            if (fb && spotList.length) showSpot(false);   // không chạy lại hiệu ứng
+        }
         list = (list || []).slice().sort(function (a, b) { return (Number(b.tournamentCount) || 0) - (Number(a.tournamentCount) || 0); });
         if (!list.length) { root.innerHTML = emptyHtml('ti-device-gamepad-2', 'Chưa có tựa game nào.'); return; }
         var max = Math.max.apply(null, list.map(function (g) { return Number(g.tournamentCount) || 0; }).concat([1]));
@@ -334,14 +339,17 @@
         if (cdTimer) { clearInterval(cdTimer); cdTimer = null; }
         var esc = Ui.escapeHtml;
         var img = Ui.safeUrl(t.imageUrl);
-        var cover = img && !/tournament-cover\.svg$/.test(img) ? img : '/images/hero2.jpg';
+        // 12/12: không có ảnh bìa riêng thì dùng dự phòng thống nhất (nền navy + logo tựa game), không mượn ảnh nền hero
+        var cover = img && !/tournament-cover\.svg$/.test(img) ? img : '';
+        var gl = gameLogos[t.game] || '';
         var dots = spotList.length > 1
             ? '<div class="hx-spot-dots" role="tablist" aria-label="Chọn giải">' + spotList.map(function (s, i) {
                 return '<button type="button" role="tab" data-spot="' + i + '" class="' + (i === spotIdx ? 'active' : '') + '" aria-selected="' + (i === spotIdx) +
                     '" aria-label="Giải ' + (i + 1) + ': ' + esc(s.name) + '"></button>';
             }).join('') + '</div>' : '';
         box.innerHTML =
-            '<div class="hx-spot-cover" style="background-image:url(\'' + esc(cover).replace(/'/g, '%27') + '\')">' +
+            (cover ? '<div class="hx-spot-cover" style="background-image:url(\'' + esc(cover).replace(/'/g, '%27') + '\')">'
+                : '<div class="hx-spot-cover is-fallback">' + (gl ? '<img class="hx-spot-fb" src="' + esc(gl) + '" alt="">' : '<img class="hx-spot-fb" src="/images/logo-etoms.svg" alt="">')) +
             '<span class="badge ' + esc(t.statusClass || 'badge-soft') + '">' + esc(t.statusLabel || '') + '</span>' + dots +
             '<span class="hx-spot-game">' + esc(t.game || '') + '</span></div>' +
             '<div class="hx-spot-body">' +

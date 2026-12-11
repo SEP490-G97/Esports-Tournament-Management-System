@@ -43,7 +43,8 @@
         return null;
     }
     function decorateLinks(scope) {
-        (scope || document).querySelectorAll('.etoms-nav nav a, .nav-user-menu-item').forEach(function (a) {
+        // 12/12: menu tài khoản bỏ icon (góp ý: trông "AI"), chỉ còn chữ — icon chỉ giữ ở thanh điều hướng quản trị
+        (scope || document).querySelectorAll('.etoms-nav nav a').forEach(function (a) {
             if (a.querySelector(':scope > .ti')) return;
             var ic = iconFor(a);
             if (!ic) return;
@@ -322,6 +323,37 @@
         gsap.to(batch, { opacity: 1, y: 0, duration: 0.5, stagger: { each: 0.045, amount: Math.min(0.5, batch.length * 0.045) },
             ease: 'power3.out', clearProps: 'opacity,transform' });
     }
+    // 12/12: bấm liên kết trong trang (#muc) — trước đây trình duyệt cuộn chậm (scroll-behavior: smooth của Tabler) và
+    // các khối dọc đường lần lượt "hiện dần" nên trông khựng, trôi từ từ. Nay: hiện ngay mọi khối đang chờ, cuộn nhanh ~0,35 s.
+    function revealAllNow() {
+        var all = hiddenByUs.splice(0, hiddenByUs.length).concat(queue.splice(0, queue.length));
+        all.forEach(function (el) { gsap.killTweensOf(el); gsap.set(el, { clearProps: 'opacity,transform' }); });
+    }
+    function quickScrollTo(y) {
+        var from = window.scrollY, dist = y - from, t0 = performance.now(), dur = Math.min(420, 180 + Math.abs(dist) * 0.08);
+        if (Math.abs(dist) < 2) return;
+        (function step(now) {
+            var k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+            window.scrollTo(0, from + dist * e);
+            if (k < 1) requestAnimationFrame(step);
+        })(t0);
+    }
+    document.addEventListener('click', function (e) {
+        var a = e.target.closest && e.target.closest('a[href^="#"]');
+        if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+        var id = decodeURIComponent((a.getAttribute('href') || '').slice(1));
+        var target = id && document.getElementById(id);
+        if (!target || a.hasAttribute('data-bs-toggle') || a.getAttribute('role') === 'tab') return;
+        e.preventDefault();
+        revealAllNow();
+        var mt = parseFloat(getComputedStyle(target).scrollMarginTop) || 0;
+        var nav = document.querySelector('.etoms-nav');
+        var offset = Math.max(mt, nav && getComputedStyle(nav).position === 'sticky' ? nav.offsetHeight + 12 : 0);
+        quickScrollTo(Math.max(0, target.getBoundingClientRect().top + window.scrollY - offset));
+        try { history.replaceState(history.state, '', '#' + id); } catch (er) { }
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+
     function reveal(el) {
         var i = hiddenByUs.indexOf(el);
         if (i >= 0) hiddenByUs.splice(i, 1);
@@ -473,7 +505,14 @@
         beam.setAttribute('aria-hidden', 'true');
         hero.insertBefore(beam, inner || null);
 
-        var tl = gsap.timeline({ defaults: { ease: 'power3.out' } });
+        // Màn mở đầu (intro3d.js) đang che trang: giữ chuỗi mở màn lại, chạy khi màn mở đầu đóng
+        var waitIntro = document.documentElement.classList.contains('intro-on');
+        var tl = gsap.timeline({ defaults: { ease: 'power3.out' }, paused: waitIntro });
+        if (waitIntro) {
+            var go = function () { window.removeEventListener('etoms:intro-done', go); tl.play(0); };
+            window.addEventListener('etoms:intro-done', go);
+            setTimeout(function () { if (!tl.isActive() && tl.progress() === 0) go(); }, 9000);
+        }
         var eb = text && text.querySelector('.eyebrow');
         if (eb) tl.from(eb, { opacity: 0, x: -18, duration: 0.5, clearProps: 'opacity,transform' }, 0.1);
         var title = text && text.querySelector('.hero-title');

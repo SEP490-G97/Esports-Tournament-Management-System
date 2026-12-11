@@ -49,9 +49,25 @@
         if (heads.length < 2) { toc.hidden = true; toc.innerHTML = ''; layout.classList.remove('has-toc'); return; }
         layout.classList.add('has-toc');
         heads.forEach(function (h, i) { h.id = 'muc-' + (i + 1); });
-        toc.innerHTML = '<div class="rb-toc-title">Mục lục</div><ol>' + heads.map(function (h) {
+        toc.innerHTML = '<div class="rb-toc-title">Mục lục</div><div class="rb-progress" aria-hidden="true"><i id="rb-progress-bar"></i></div><ol>' + heads.map(function (h) {
             return '<li class="' + (h.tagName === 'H3' ? 'sub' : '') + '"><a href="#' + h.id + '">' + Ui.escapeHtml(h.textContent.trim()) + '</a></li>';
         }).join('') + '</ol><a class="rb-toc-top" href="#page-title">↑ Lên đầu trang</a>';
+        // 12/12: nút sao chép liên kết tới từng mục (thêm SAU khi lấy chữ cho mục lục)
+        heads.forEach(function (h) {
+            var b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'rb-anchor';
+            b.title = 'Sao chép liên kết tới mục này';
+            b.setAttribute('aria-label', 'Sao chép liên kết tới mục ' + h.textContent.trim());
+            b.innerHTML = '<i class="ti ti-link" aria-hidden="true"></i>';
+            b.addEventListener('click', function () {
+                var url = location.origin + location.pathname + location.search + '#' + h.id;
+                var ok = function () { b.classList.add('done'); b.innerHTML = '<i class="ti ti-check" aria-hidden="true"></i>'; setTimeout(function () { b.classList.remove('done'); b.innerHTML = '<i class="ti ti-link" aria-hidden="true"></i>'; }, 1800); };
+                if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(url).then(ok, function () { history.replaceState(null, '', '#' + h.id); ok(); });
+                else { history.replaceState(null, '', '#' + h.id); ok(); }
+            });
+            h.appendChild(b);
+        });
         toc.hidden = false;
         if (tocObserver) tocObserver.disconnect();
         if ('IntersectionObserver' in window) {
@@ -72,11 +88,25 @@
         var newest = versions[0].version;
         document.getElementById('history-root').innerHTML =
             '<div class="rb-layout"><div class="card-etoms"><div class="body">' +
-            (versions.length > 1 ? '<div class="field rulebook-version-pick">' + selectHtml('version-right', versions, newest) + '</div>' : '') +
+            '<div class="rb-tools">' + (versions.length > 1 ? '<div class="field rulebook-version-pick">' + selectHtml('version-right', versions, newest) + '</div>' : '<span></span>') +
+            '<button type="button" class="btn btn-ghost btn-sm" id="rb-print"><i class="ti ti-printer" aria-hidden="true"></i>In thể lệ</button></div>' +
             '<div id="content-right" class="rulebook-content rb-page-content"></div></div></div>' +
             '<nav id="rb-toc" class="rb-toc" aria-label="Mục lục thể lệ" hidden></nav></div>';
         var right = document.getElementById('version-right');
         if (right) right.addEventListener('change', function () { loadInto('content-right', right.value); });
+        document.getElementById('rb-print').addEventListener('click', function () { window.print(); });
+        // Thanh tiến độ đọc trong mục lục: phần nội dung đã cuộn qua
+        var raf = 0;
+        window.addEventListener('scroll', function () {
+            if (raf) return;
+            raf = requestAnimationFrame(function () {
+                raf = 0;
+                var bar = document.getElementById('rb-progress-bar'), c = document.getElementById('content-right');
+                if (!bar || !c) return;
+                var r = c.getBoundingClientRect(), span = Math.max(1, r.height - window.innerHeight * 0.6);
+                bar.style.transform = 'scaleX(' + Math.min(1, Math.max(0, -r.top / span)).toFixed(3) + ')';
+            });
+        }, { passive: true });
         loadInto('content-right', newest);
     }
 
@@ -89,7 +119,7 @@
 
         try {
             var rulebook = await Api.get('/api/tournaments/' + tournamentId + '/rulebook');
-            document.getElementById('page-title').textContent = 'Thể lệ giải ' + rulebook.tournamentName;
+            document.getElementById('page-title').textContent = 'Thể lệ ' + (/^giải\s/i.test(rulebook.tournamentName || '') ? '' : 'giải ') + rulebook.tournamentName;
 
             var versions = await Api.get('/api/tournaments/' + tournamentId + '/rulebook/versions');
             var pdf = Ui.safeUrl(rulebook.pdfUrl);

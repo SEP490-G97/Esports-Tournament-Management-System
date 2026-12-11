@@ -28,80 +28,114 @@
         return s === 'UNDER_REVIEW' ? 'badge-active' : s === 'RESOLVED' ? 'badge-gold' : 'badge-soft';
     }
 
+    // 12/12: bố cục đối chiếu — đầu trang (trận, trạng thái, số liệu) · hai cột báo cáo + minh chứng của hai đội ·
+    // so từng ván · khu ra phán quyết trải rộng phía dưới. Chỉ đổi cách trình bày; dữ liệu, tên trường form, luật kiểm như cũ.
+    function fileIcon(t) {
+        return t === 'VIDEO' ? 'ti-video' : t === 'REPLAY' ? 'ti-device-gamepad-2' : t === 'IMAGE' ? 'ti-photo' : 'ti-file-text';
+    }
+    function fileLabel(t) {
+        return t === 'VIDEO' ? 'Video' : t === 'REPLAY' ? 'Bản ghi trận' : t === 'IMAGE' ? 'Ảnh chụp' : 'Tài liệu';
+    }
+    function evidenceHtml(files) {
+        if (!files || !files.length) return '<div class="dp-noev"><i class="ti ti-photo-off" aria-hidden="true"></i>Không đính kèm minh chứng</div>';
+        return '<div class="dp-ev">' + files.map(function (f) {
+            var url = Ui.safeUrl ? Ui.safeUrl(f.fileUrl) : f.fileUrl;
+            var thumb = f.fileType === 'IMAGE'
+                ? '<span class="dp-ev-thumb" style="background-image:url(\'' + Ui.escapeHtml(url) + '\')"></span>'
+                : '<span class="dp-ev-thumb is-icon"><i class="ti ' + fileIcon(f.fileType) + '" aria-hidden="true"></i></span>';
+            return '<a class="dp-ev-item" href="' + Ui.escapeHtml(url) + '" target="_blank" rel="noopener">' + thumb +
+                '<span class="dp-ev-name">' + fileLabel(f.fileType) + '<i class="ti ti-external-link" aria-hidden="true"></i></span></a>';
+        }).join('') + '</div>';
+    }
+
     function render(d) {
         var root = document.getElementById('dispute-root');
+        var reports = d.reports || [];
+        // Ghép báo cáo theo đội (A trái, B phải); tên không khớp thì theo thứ tự nộp
+        var repA = reports.filter(function (r) { return r.teamName === d.teamAName; })[0] || null;
+        var repB = reports.filter(function (r) { return r.teamName === d.teamBName; })[0] || null;
+        if (!repA && !repB && reports.length) { repA = reports[0]; repB = reports[1] || null; }
+
+        var perGame = d.games && d.games.length > 0;
+        function sideName(s) { return s === 'A' ? d.teamAName : s === 'B' ? d.teamBName : '—'; }
+        var shownGames = perGame ? d.games.filter(function (g) { return g.byTeamA || g.byTeamB || g.live; }) : [];
+        var diffGames = shownGames.filter(function (g) { return !g.agreed; }).length;
+        var evCount = reports.reduce(function (n, r) { return n + ((r.files || []).length); }, 0);
+        var done = d.status === 'RESOLVED' || d.status === 'CLOSED';
 
         var flaggedBanner = d.openReason === 'FLAGGED'
-            ? '<div class="dev-banner">Bị cắm cờ bởi <strong>' + Ui.escapeHtml(d.flaggedByName) + '</strong> — loại: ' + Ui.escapeHtml(d.flagCategory) + '. Lý do: ' + Ui.escapeHtml(d.flagNote) + '</div>'
+            ? '<div class="dp-flag"><i class="ti ti-flag-3" aria-hidden="true"></i><div>Bị cắm cờ bởi <strong>' + Ui.escapeHtml(d.flaggedByName) + '</strong> — loại: ' +
+              Ui.escapeHtml(d.flagCategory) + '.<br>Lý do: ' + Ui.escapeHtml(d.flagNote) + '</div></div>'
             : '';
 
-        var reportsHtml = '<div class="row g-3">';
-        d.reports.forEach(function (r) {
-            var filesHtml = (r.files || []).map(function (f) {
-                return '<div class="mt-2"><a href="' + Ui.escapeHtml(f.fileUrl) + '" target="_blank" rel="noopener" class="badge badge-soft text-decoration-none">' + Ui.escapeHtml(f.fileType) + ' — mở file ↗</a></div>';
-            }).join('');
-            reportsHtml += '<div class="col-12 col-md-6"><div class="card-etoms h-100"><div class="body">' +
-                '<div class="fw-800">' + Ui.escapeHtml(r.teamName) + '</div>' +
-                '<div style="font-size:1.6rem;font-weight:800;color:var(--cyan);margin:6px 0">' + r.scoreA + ' - ' + r.scoreB + '</div>' +
-                '<div class="text-muted-2 text-small">Nộp lúc ' + fmtDateTime(r.submittedAt) + '</div>' +
-                filesHtml + '</div></div></div>';
-        });
-        reportsHtml += '</div>';
-        if (d.reports.length < 2) {
-            reportsHtml += '<div class="hint" style="margin-top:10px;color:var(--warn)">Chỉ có ' + d.reports.length + '/2 báo cáo — đội còn lại không nộp trước hạn.</div>';
+        function reportCard(rep, teamName, side) {
+            if (!rep) return '<article class="dp-report is-missing dp-' + side + '"><header class="dp-report-head"><span class="dp-side-tag">Đội ' + side.toUpperCase() + '</span>' +
+                '<h3>' + Ui.escapeHtml(teamName) + '</h3></header><div class="dp-missing"><i class="ti ti-clock-x" aria-hidden="true"></i>Không nộp báo cáo trước hạn</div></article>';
+            return '<article class="dp-report dp-' + side + '">' +
+                '<header class="dp-report-head"><span class="dp-side-tag">Đội ' + side.toUpperCase() + '</span><h3>' + Ui.escapeHtml(teamName) + '</h3>' +
+                '<span class="dp-time"><i class="ti ti-clock" aria-hidden="true"></i>Nộp lúc ' + fmtDateTime(rep.submittedAt) + '</span></header>' +
+                '<div class="dp-claim"><span class="dp-claim-k">Khai tỉ số</span><div class="dp-claim-score">' +
+                '<span class="dp-claim-team">' + Ui.escapeHtml(d.teamAName) + '</span><b>' + rep.scoreA + '<i>–</i>' + rep.scoreB + '</b>' +
+                '<span class="dp-claim-team">' + Ui.escapeHtml(d.teamBName) + '</span></div></div>' +
+                '<div class="dp-ev-k">Minh chứng (' + (rep.files || []).length + ')</div>' + evidenceHtml(rep.files) +
+                '</article>';
         }
+        var versusHtml = '<section class="dp-sec"><h2 class="dp-h2"><i class="ti ti-file-report" aria-hidden="true"></i>Hai báo cáo</h2>' +
+            '<div class="dp-versus">' + reportCard(repA, d.teamAName, 'a') + '<div class="dp-vs" aria-hidden="true">VS</div>' + reportCard(repB, d.teamBName, 'b') + '</div></section>';
+
+        // Góp ý GVHD 30/11: so TỪNG VÁN giữa hai báo cáo (và tỉ số trực tiếp trọng tài ghi nếu có).
+        function chip(s) { return s ? '<span class="dp-chip dp-chip-' + s.toLowerCase() + '">' + Ui.escapeHtml(sideName(s)) + '</span>' : '<span class="dp-chip is-empty">—</span>'; }
+        var gamesHtml = !perGame ? '' :
+            '<section class="dp-sec"><h2 class="dp-h2"><i class="ti ti-arrows-diff" aria-hidden="true"></i>Đối chiếu từng ván</h2>' +
+            '<div class="dp-games"><div class="dp-game dp-game-head"><span>Ván</span><span>' + Ui.escapeHtml(d.teamAName) + ' khai</span><span>' +
+            Ui.escapeHtml(d.teamBName) + ' khai</span><span>Trọng tài ghi trực tiếp</span><span>Kết luận</span></div>' +
+            shownGames.map(function (g) {
+                var st = g.agreed ? '<span class="badge badge-active">Khớp</span>'
+                    : g.byTeamA && g.byTeamA === g.byTeamB ? '<span class="badge badge-danger">Lệch trọng tài</span>'
+                    : '<span class="badge badge-danger">Lệch</span>';
+                return '<div class="dp-game' + (g.agreed ? '' : ' is-diff') + '"><span class="dp-game-no">Ván ' + g.gameNo + '</span>' +
+                    '<span data-k="' + Ui.escapeHtml(d.teamAName) + ' khai">' + chip(g.byTeamA) + '</span>' +
+                    '<span data-k="' + Ui.escapeHtml(d.teamBName) + ' khai">' + chip(g.byTeamB) + '</span>' +
+                    '<span data-k="Trọng tài">' + chip(g.live) + '</span><span>' + st + '</span></div>';
+            }).join('') + '</div>' +
+            '<p class="dp-note">Ván hai đội khai giống nhau và khớp tỉ số trọng tài ghi trực tiếp được hệ thống giữ nguyên; các ván lệch (kể cả hai đội khai giống nhau nhưng khác trọng tài) cần xem minh chứng.</p></section>';
 
         var chatHtml = '';
         if (d.chatLog && d.chatLog.length) {
-            chatHtml = '<div class="section-title">Log chat phòng đấu</div><div class="d-grid gap-2">';
-            d.chatLog.forEach(function (c) {
-                chatHtml += '<div style="background:var(--panel-2);border-radius:10px;padding:8px 12px;font-size:.88rem">' +
-                    '<strong>' + Ui.escapeHtml(c.senderName) + '</strong> <span class="text-muted-2">' + fmtTime(c.sentAt) + '</span>' +
-                    '<div>' + Ui.escapeHtml(c.content) + '</div></div>';
-            });
-            chatHtml += '</div>';
+            chatHtml = '<section class="dp-sec"><h2 class="dp-h2"><i class="ti ti-messages" aria-hidden="true"></i>Log chat phòng đấu</h2><div class="dp-chat">' +
+                d.chatLog.map(function (c) {
+                    return '<div class="dp-msg"><span class="dp-msg-av" aria-hidden="true">' + Ui.escapeHtml((c.senderName || '?').trim().charAt(0).toUpperCase()) + '</span>' +
+                        '<div><div class="dp-msg-meta"><strong>' + Ui.escapeHtml(c.senderName) + '</strong><span>' + fmtTime(c.sentAt) + '</span></div>' +
+                        '<div class="dp-msg-body">' + Ui.escapeHtml(c.content) + '</div></div></div>';
+                }).join('') + '</div></section>';
         }
 
         var resolvedHtml = '';
-        if (d.status === 'RESOLVED' || d.status === 'CLOSED') {
-            resolvedHtml = '<div class="section-title">Phán quyết đã ghi nhận</div><div class="card-etoms"><div class="body">' +
-                '<div style="font-weight:800;font-size:1.3rem">' + d.finalScoreA + ' - ' + d.finalScoreB + '</div>' +
-                '<div class="text-muted-etoms mt-2">' + Ui.escapeHtml(d.rulingReason) + '</div>' +
-                '<div class="text-muted-2 text-small mt-2">Bởi ' + Ui.escapeHtml(d.resolvedByName) + (d.resolvedAt ? ' lúc ' + fmtDateTime(d.resolvedAt) : '') + '</div>' +
-                '</div></div>';
+        if (done) {
+            resolvedHtml = '<section class="dp-sec dp-verdict-done"><h2 class="dp-h2"><i class="ti ti-gavel" aria-hidden="true"></i>Phán quyết đã ghi nhận</h2>' +
+                '<div class="dp-final"><span class="dp-claim-team">' + Ui.escapeHtml(d.teamAName) + '</span><b>' + (d.finalScoreA == null ? '–' : d.finalScoreA) + '<i>–</i>' +
+                (d.finalScoreB == null ? '–' : d.finalScoreB) + '</b><span class="dp-claim-team">' + Ui.escapeHtml(d.teamBName) + '</span></div>' +
+                '<p class="dp-reason">' + Ui.escapeHtml(d.rulingReason) + '</p>' +
+                '<div class="dp-by"><i class="ti ti-user-check" aria-hidden="true"></i>Bởi ' + Ui.escapeHtml(d.resolvedByName) + (d.resolvedAt ? ' lúc ' + fmtDateTime(d.resolvedAt) : '') + '</div></section>';
         }
-
-        // Góp ý GVHD 30/11: so TỪNG VÁN giữa hai báo cáo (và tỉ số trực tiếp trọng tài ghi nếu có).
-        var perGame = d.games && d.games.length > 0;
-        function sideName(s) { return s === 'A' ? d.teamAName : s === 'B' ? d.teamBName : '—'; }
-        var gamesHtml = !perGame ? '' :
-            '<div class="section-title">So từng ván</div><div class="table-wrap"><table class="data-table"><thead><tr>' +
-            '<th>Ván</th><th>' + Ui.escapeHtml(d.teamAName) + ' khai</th><th>' + Ui.escapeHtml(d.teamBName) + ' khai</th><th>Trọng tài ghi trực tiếp</th><th></th></tr></thead><tbody>' +
-            d.games.filter(function (g) { return g.byTeamA || g.byTeamB || g.live; }).map(function (g) {
-                return '<tr><td>Ván ' + g.gameNo + '</td><td>' + Ui.escapeHtml(sideName(g.byTeamA)) + '</td><td>' + Ui.escapeHtml(sideName(g.byTeamB)) + '</td>' +
-                    '<td>' + Ui.escapeHtml(g.live ? sideName(g.live) : '—') + '</td>' +
-                    '<td>' + (g.agreed ? '<span class="badge badge-active">Khớp</span>'
-                        : g.byTeamA && g.byTeamA === g.byTeamB ? '<span class="badge badge-danger">Lệch trọng tài</span>'
-                        : '<span class="badge badge-danger">Lệch</span>') + '</td></tr>';
-            }).join('') + '</tbody></table></div>' +
-            '<div class="hint mt-1">Ván hai đội khai giống nhau và khớp tỉ số trọng tài ghi trực tiếp được hệ thống giữ nguyên; các ván lệch (kể cả hai đội khai giống nhau nhưng khác trọng tài) cần xem minh chứng.</div>';
 
         var ruleFormHtml = '';
         if (d.canRule) {
             ruleFormHtml =
-                '<div class="card-etoms form-narrow mt-4"><div class="body">' +
-                '<div class="section-title mt-0">Ra phán quyết</div>' +
-                '<div class="section-sub">Chọn kết luận và ghi lý do. Đội được xử thắng sẽ tự vào trận sau của nhánh đấu.</div>' +
-                '<form id="force-form" novalidate>' +
-                '<div class="ruling-options">' +
-                '<label class="ruling-option"><input type="radio" name="Outcome" value="SCORE" checked /> <span><b>Chốt tỉ số</b><small>Nhập tỉ số cuối cùng; đội nhiều điểm hơn thắng.</small></span></label>' +
-                '<label class="ruling-option"><input type="radio" name="Outcome" value="CHEAT" /> <span><b>Một đội gian lận</b><small>Đội vi phạm bị tước quyền thi đấu (rời giải); đối thủ thắng và đi tiếp.</small></span></label>' +
-                '<label class="ruling-option"><input type="radio" name="Outcome" value="VOID" /> <span><b>Hủy kết quả</b><small>Không đội nào thắng (cả hai vi phạm). Sau đó Ban tổ chức xử thắng trắng hoặc cho đấu lại ở trang trận.</small></span></label>' +
-                '</div>' +
+                '<section class="dp-sec dp-verdict" id="ra-phan-quyet"><h2 class="dp-h2"><i class="ti ti-gavel" aria-hidden="true"></i>Ra phán quyết</h2>' +
+                '<p class="dp-note mt-0">Chọn kết luận và ghi lý do. Đội được xử thắng sẽ tự vào trận sau của nhánh đấu.</p>' +
+                '<form id="force-form" novalidate><div class="dp-verdict-grid"><div>' +
+                '<div class="dp-step">1. Kết luận</div>' +
+                '<div class="ruling-options dp-options">' +
+                '<label class="ruling-option"><input type="radio" name="Outcome" value="SCORE" checked /> <span><b><i class="ti ti-scoreboard" aria-hidden="true"></i>Chốt tỉ số</b><small>Nhập tỉ số cuối cùng; đội nhiều điểm hơn thắng.</small></span></label>' +
+                '<label class="ruling-option"><input type="radio" name="Outcome" value="CHEAT" /> <span><b><i class="ti ti-user-x" aria-hidden="true"></i>Một đội gian lận</b><small>Đội vi phạm bị tước quyền thi đấu (rời giải); đối thủ thắng và đi tiếp.</small></span></label>' +
+                '<label class="ruling-option"><input type="radio" name="Outcome" value="VOID" /> <span><b><i class="ti ti-ban" aria-hidden="true"></i>Hủy kết quả</b><small>Không đội nào thắng (cả hai vi phạm). Sau đó Ban tổ chức xử thắng trắng hoặc cho đấu lại ở trang trận.</small></span></label>' +
+                '</div></div><div>' +
+                '<div class="dp-step">2. Chi tiết</div>' +
                 (perGame
                     // Góp ý GVHD 30/11: phán quyết TỪNG VÁN — ván hai đội khai giống nhau giữ nguyên, chỉ chọn đội thắng ở ván lệch;
                     // tỉ số chung cuộc hệ thống tự tính.
-                    ? '<div class="mt-2" data-outcome="SCORE"><div class="pg-list">' + d.games.map(function (g) {
+                    ? '<div data-outcome="SCORE"><div class="pg-list">' + d.games.map(function (g) {
                         if (g.agreed) return '<div class="pg-row"><span class="pg-no">Ván ' + g.gameNo + '</span><span class="pg-fixed">' + Ui.escapeHtml(sideName(g.byTeamA)) + ' thắng <span class="badge badge-active ms-1">Khớp</span></span>' +
                             '<input type="hidden" name="rg-' + g.gameNo + '" value="' + g.byTeamA + '"></div>';
                         var pre = g.live || '';
@@ -111,28 +145,28 @@
                             '<option value="B"' + (pre === 'B' ? ' selected' : '') + '>' + Ui.escapeHtml(d.teamBName) + ' thắng</option></select></div>';
                     }).join('') + '</div><div class="pg-total" id="rg-total"></div><span class="field-error" data-field-error="GameWinners"></span>' +
                     '<input type="hidden" name="ScoreA"><input type="hidden" name="ScoreB"><span class="field-error" data-field-error="ScoreA"></span></div>'
-                    : '<div class="row g-3 mt-1" data-outcome="SCORE"><div class="col-6"><label>Tỉ số ' + Ui.escapeHtml(d.teamAName) + '</label>' +
+                    : '<div class="row g-3" data-outcome="SCORE"><div class="col-6"><label>Tỉ số ' + Ui.escapeHtml(d.teamAName) + '</label>' +
                     '<input name="ScoreA" type="number" min="0" max="50" class="input" /></div>' +
                     '<div class="col-6"><label>Tỉ số ' + Ui.escapeHtml(d.teamBName) + '</label>' +
                     '<input name="ScoreB" type="number" min="0" max="50" class="input" /></div>' +
                     '<span class="field-error col-12" data-field-error="ScoreA"></span></div>') +
-                '<div class="field mt-3" data-outcome="CHEAT" hidden><label>Đội vi phạm</label><select name="CheatTeam" class="select">' +
+                '<div class="field" data-outcome="CHEAT" hidden><label>Đội vi phạm</label><select name="CheatTeam" class="select">' +
                 '<option value="' + Number(d.teamAId) + '">' + Ui.escapeHtml(d.teamAName) + '</option>' +
                 '<option value="' + Number(d.teamBId) + '">' + Ui.escapeHtml(d.teamBName) + '</option></select>' +
                 '<span class="field-error" data-field-error="DisqualifyTeamId"></span></div>' +
-                '<div class="field"><label>Lý do phán quyết <span class="req">*</span></label>' +
+                '<div class="dp-void-note" data-outcome="VOID" hidden><i class="ti ti-alert-triangle" aria-hidden="true"></i>Trận không có đội thắng; nhánh đấu dừng ở trận này cho tới khi Ban tổ chức xử lý tiếp.</div>' +
+                '<div class="field mt-3"><label>Lý do phán quyết <span class="req">*</span></label>' +
                 '<textarea name="Reason" class="input" rows="4" minlength="10" maxlength="1000" required placeholder="Căn cứ vào minh chứng/chat log nào để ra quyết định này"></textarea>' +
                 '<span class="field-error" data-field-error="Reason"></span></div>' +
-                '<div class="btn-row"><button type="submit" class="btn btn-primary">Ghi nhận phán quyết</button></div>' +
-                '</form></div></div>';
+                '<div class="btn-row"><button type="submit" class="btn btn-primary"><i class="ti ti-gavel" aria-hidden="true"></i>Ghi nhận phán quyết</button></div>' +
+                '</div></div></form></section>';
         }
 
         var appealFormHtml = '';
         if (d.appealStatus === 'PENDING') {
             appealFormHtml =
-                '<div class="card-etoms form-narrow mt-4"><div class="body">' +
-                '<div class="section-title mt-0">Khiếu nại đang chờ xử lý</div>' +
-                '<div class="section-sub">' + Ui.escapeHtml(d.appealReason) + '</div>' +
+                '<section class="dp-sec dp-verdict"><h2 class="dp-h2"><i class="ti ti-message-report" aria-hidden="true"></i>Khiếu nại đang chờ xử lý</h2>' +
+                '<p class="dp-reason">' + Ui.escapeHtml(d.appealReason) + '</p>' +
                 '<form id="appeal-decision-form">' +
                 '<div class="field"><label>Tỉ số mới (nếu chấp nhận khiếu nại)</label><div class="row g-2">' +
                 '<div class="col-6"><input name="NewScoreA" type="number" min="0" max="50" class="input" placeholder="' + Ui.escapeHtml(d.teamAName) + '" /></div>' +
@@ -143,16 +177,28 @@
                 '<div class="btn-row">' +
                 '<button type="button" class="btn btn-primary" data-upheld="true">Chấp nhận khiếu nại</button>' +
                 '<button type="button" class="btn btn-ghost" data-upheld="false">Bác khiếu nại</button>' +
-                '</div></form></div></div>';
+                '</div></form></section>';
         }
 
+        function stat(icon, k, v, cls) {
+            return '<div class="dp-stat' + (cls ? ' ' + cls : '') + '"><i class="ti ' + icon + '" aria-hidden="true"></i><div><b>' + v + '</b><span>' + k + '</span></div></div>';
+        }
         root.innerHTML =
-            '<div class="page-head"><h1>' + Ui.escapeHtml(d.teamAName) + ' vs ' + Ui.escapeHtml(d.teamBName) + '</h1>' +
-            '<p>' + Ui.escapeHtml(openReasonText(d)) + ' <span class="badge ' + statusBadgeClass(d.status) + ' ms-2">' + statusLabel(d.status) + '</span></p></div>' +
-            flaggedBanner +
-            '<div class="section-title mt-0">Hai báo cáo</div>' + reportsHtml + gamesHtml + chatHtml + resolvedHtml + ruleFormHtml + appealFormHtml +
+            '<nav class="nr-crumb dp-crumb" aria-label="Đường dẫn"><a href="/result/disputes.html">Hàng đợi tranh chấp</a><i class="ti ti-chevron-right" aria-hidden="true"></i><span>Tranh chấp #' + Number(d.disputeId || disputeId) + '</span></nav>' +
+            '<header class="dp-head"><div class="dp-head-main">' +
+            '<div class="dp-badges"><span class="badge ' + statusBadgeClass(d.status) + '">' + statusLabel(d.status) + '</span>' +
+            '<span class="dp-reason-tag"><i class="ti ti-alert-octagon" aria-hidden="true"></i>' + Ui.escapeHtml(openReasonText(d)) + '</span></div>' +
+            '<h1 class="dp-title"><span>' + Ui.escapeHtml(d.teamAName) + '</span><i>vs</i><span>' + Ui.escapeHtml(d.teamBName) + '</span></h1>' +
+            '<div class="dp-sub">Trận #' + Number(d.matchId) + (d.bestOf ? ' · Bo' + Number(d.bestOf) : '') + '</div></div>' +
+            '<div class="dp-stats">' +
+            stat('ti-file-report', 'Báo cáo đã nộp', reports.length + '/2', reports.length < 2 ? 'is-warn' : '') +
+            (perGame ? stat('ti-arrows-diff', 'Ván lệch', diffGames + '/' + shownGames.length, diffGames ? 'is-danger' : 'is-ok') : '') +
+            stat('ti-paperclip', 'Minh chứng', evCount, '') +
+            stat(done ? 'ti-circle-check' : 'ti-hourglass', 'Tình trạng', done ? 'Đã xử lý' : 'Chờ phán quyết', done ? 'is-ok' : '') +
+            '</div></header>' +
+            flaggedBanner + versusHtml + gamesHtml + chatHtml + resolvedHtml + ruleFormHtml + appealFormHtml +
             '<div class="btn-row mt-4">' +
-            '<a class="btn btn-ghost" href="/result/disputes.html">← Về hàng đợi tranh chấp</a>' +
+            '<a class="btn btn-ghost" href="/result/disputes.html"><i class="ti ti-arrow-left" aria-hidden="true"></i>Về hàng đợi tranh chấp</a>' +
             '<a class="btn btn-ghost" href="/result/history.html?matchId=' + d.matchId + '">Xem lịch sử trận</a>' +
             '</div>';
 
@@ -200,11 +246,14 @@
                     Ui.applyFieldErrors(forceForm, { ScoreA: isNaN(a) || isNaN(b) ? 'Nhập tỉ số của cả hai đội.' : 'Phải có đội thắng: hai tỉ số không được bằng nhau.' });
                     return;
                 }
-                if (outcome !== 'SCORE') {
+                // Phán quyết không sửa lại được: luôn xác nhận trước khi gửi (12/12: thêm cả trường hợp chốt tỉ số)
+                if (String(forceForm.querySelector('[name="Reason"]').value || '').trim().length >= 10) {
                     var teamName = forceForm.querySelector('[name="CheatTeam"]').selectedOptions[0].text;
                     var ok = await window.etomsConfirm(outcome === 'CHEAT'
                         ? 'Tước quyền thi đấu của ' + teamName + '? Đội rời giải, các trận còn lại của đội bị xử thua; đối thủ trận này thắng và đi tiếp.'
-                        : 'Hủy kết quả trận, không đội nào thắng? Nhánh đấu sẽ dừng ở trận này cho tới khi Ban tổ chức xử thắng trắng hoặc cho đấu lại.',
+                        : outcome === 'VOID'
+                        ? 'Hủy kết quả trận, không đội nào thắng? Nhánh đấu sẽ dừng ở trận này cho tới khi Ban tổ chức xử thắng trắng hoặc cho đấu lại.'
+                        : 'Chốt tỉ số ' + d.teamAName + ' ' + a + ' – ' + b + ' ' + d.teamBName + '? Đội thắng sẽ vào trận sau của nhánh đấu.',
                         { title: 'Xác nhận phán quyết', okText: 'Ghi nhận' });
                     if (!ok) return;
                 }

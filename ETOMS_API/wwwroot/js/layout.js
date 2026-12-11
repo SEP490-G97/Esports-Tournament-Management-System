@@ -60,30 +60,35 @@
         });
     }
 
-    // Góp ý 09/12: mọi ô nhập chữ có giới hạn đều hiện bộ đếm "đã nhập/tối đa" ngay dưới ô (tự gắn cả cho ô do trang vẽ sau).
+    // Góp ý 09/12 → 12/12: ô nhập chữ có giới hạn chỉ hiện dòng báo khi người dùng đã gõ/dán tới giới hạn (tự gắn cả cho ô do trang vẽ sau).
     // Bỏ qua: ô ngày giờ / số, ô tìm kiếm / mật khẩu / email, ô giới hạn ngắn (< 20) hoặc rất lớn (dữ liệu ẩn), ô ghi data-no-counter.
     var COUNTER_SELECTOR = 'textarea[maxlength], input[maxlength]:not([type]), input[maxlength][type="text"]';
     function counterEligible(el) {
         if (el.dataset.charCounted || el.hasAttribute('data-no-counter') || el.readOnly) return false;
         if (el.classList.contains('dtf-text') || el.inputMode === 'numeric') return false;
+        // Không báo gì ở trang đăng nhập/đăng ký và ô tìm kiếm, thanh lọc (giới hạn maxlength vẫn giữ)
+        if (/^\/auth\//i.test(location.pathname)) return false;
+        if (el.type === 'search' || el.closest('.filter-bar, .filter-search, .news-filters, [role="search"], .etoms-nav')) return false;
         var max = el.maxLength;
         return max >= 20 && max <= 50000;
     }
     function updateCounter(el) {
         var c = el._charCounter;
         if (!c) return;
-        var n = (el.value || '').length, max = el.maxLength;
-        var text = n.toLocaleString('vi-VN') + '/' + max.toLocaleString('vi-VN');
+        // Góp ý 12/12: không hiện bộ đếm thường trực (rối giao diện) — chỉ báo khi người dùng đã gõ/dán tới giới hạn.
+        var n = (el.value || '').length, max = el.maxLength, full = n >= max;
+        var text = 'Đã đạt giới hạn ' + max.toLocaleString('vi-VN') + ' ký tự';
         if (c.textContent !== text) c.textContent = text;
-        c.classList.toggle('near', n >= max * 0.9 && n < max);
-        c.classList.toggle('full', n >= max);
+        c.hidden = !full;
+        c.classList.toggle('full', full);
     }
     function attachCounter(el) {
         if (!counterEligible(el)) return;
         el.dataset.charCounted = '1';
         var c = document.createElement('div');
         c.className = 'char-count';
-        c.setAttribute('aria-hidden', 'true');
+        c.hidden = true;
+        c.setAttribute('aria-live', 'polite');
         el._charCounter = c;
         // Ô nằm trong hàng ngang (ô + nút gửi) thì đặt bộ đếm dưới cả hàng, không làm lệch hàng.
         var parent = el.parentElement, anchor = el;
@@ -248,7 +253,13 @@
             '  <span class="nav-bell-count" id="nav-bell-count" hidden>0</span>' +
             '</button>' +
             '<div class="nav-bell-menu" id="nav-bell-menu" role="dialog" aria-label="Thông báo">' +
-            '  <div class="nav-bell-head"><b>Thông báo</b><button type="button" class="nav-bell-readall" id="nav-bell-readall">Đánh dấu đã đọc hết</button></div>' +
+            '  <div class="nav-bell-head"><b>Thông báo <span class="nav-bell-unread" id="nav-bell-unread" hidden></span></b><button type="button" class="nav-bell-readall" id="nav-bell-readall"><i class="ti ti-checks" aria-hidden="true"></i>Đánh dấu đã đọc hết</button></div>' +
+            '  <div class="nav-bell-tabs" role="tablist" aria-label="Lọc thông báo">' +
+            '    <button type="button" role="tab" class="on" data-f="all" aria-selected="true">Tất cả</button>' +
+            '    <button type="button" role="tab" data-f="unread" aria-selected="false">Chưa đọc</button>' +
+            '    <button type="button" role="tab" data-f="dispute" aria-selected="false">Tranh chấp</button>' +
+            '    <button type="button" role="tab" data-f="tour" aria-selected="false">Giải đấu</button>' +
+            '  </div>' +
             '  <div class="nav-bell-list" id="nav-bell-list"><div class="nav-bell-empty">Đang tải…</div></div>' +
             '  <button type="button" class="nav-bell-more" id="nav-bell-more" hidden>Xem thêm</button>' +
             '</div>';
@@ -263,6 +274,8 @@
             countEl.hidden = !n;
             countEl.textContent = n > 99 ? '99+' : String(n);
             btn.setAttribute('aria-label', n ? 'Thông báo, ' + n + ' chưa đọc' : 'Thông báo');
+            var hu = document.getElementById('nav-bell-unread');
+            if (hu) { hu.hidden = !n; hu.textContent = n > 99 ? '99+' : String(n); }
         }
         function when(iso) {
             var d = new Date(/Z$|[+-]\d\d:\d\d$/.test(iso) ? iso : iso + 'Z');
@@ -273,13 +286,35 @@
             if (mins < 1440) return Math.floor(mins / 60) + ' giờ trước';
             return d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
         }
+        // 12/12: biểu tượng theo loại (NotificationType) + bộ lọc nhanh trên danh sách đã tải (không đổi API)
+        var TYPE = {
+            REGISTRATION: ['ti-clipboard-check', 'reg'], CHECKIN_REMINDER: ['ti-alarm', 'warn'], MATCH_RESULT: ['ti-scoreboard', 'ok'],
+            DISPUTE: ['ti-gavel', 'bad'], PENALTY: ['ti-alert-triangle', 'warn'], NEWS: ['ti-news', 'info'], SYSTEM: ['ti-bell', 'sys']
+        };
+        var GROUP = { dispute: ['DISPUTE', 'PENALTY'], tour: ['REGISTRATION', 'MATCH_RESULT', 'CHECKIN_REMINDER', 'NEWS'] };
+        var filter = 'all';
+        function shown(n) {
+            if (filter === 'unread') return !n.isRead;
+            if (GROUP[filter]) return GROUP[filter].indexOf(n.notificationType) >= 0;
+            return true;
+        }
         function render() {
-            if (!items.length) { list.innerHTML = '<div class="nav-bell-empty">Chưa có thông báo nào.</div>'; return; }
-            list.innerHTML = items.map(function (n) {
+            if (!items.length) { list.innerHTML = '<div class="nav-bell-empty"><i class="ti ti-bell-off" aria-hidden="true"></i>Chưa có thông báo nào.</div>'; return; }
+            var vis = items.filter(shown);
+            if (!vis.length) {
+                list.innerHTML = '<div class="nav-bell-empty"><i class="ti ti-filter-off" aria-hidden="true"></i>' +
+                    (filter === 'unread' ? 'Bạn đã đọc hết thông báo.' : 'Không có thông báo thuộc mục này') +
+                    (!more.hidden ? '<small>Bấm "Xem thêm" để tải thông báo cũ hơn.</small>' : '') + '</div>';
+                return;
+            }
+            list.innerHTML = vis.map(function (n) {
+                var ty = TYPE[n.notificationType] || TYPE.SYSTEM;
                 return '<button type="button" class="nav-bell-item' + (n.isRead ? '' : ' unread') + '" data-id="' + n.notificationId + '">' +
-                    '<span class="t">' + Ui.escapeHtml(n.title || '') + '</span>' +
+                    '<span class="ic ic-' + ty[1] + '" aria-hidden="true"><i class="ti ' + ty[0] + '"></i></span>' +
+                    '<span class="c"><span class="t">' + Ui.escapeHtml(n.title || '') + '</span>' +
                     (n.body ? '<span class="b">' + Ui.escapeHtml(n.body) + '</span>' : '') +
-                    '<span class="w">' + when(n.sentAt) + (n.linkUrl ? ' · <span class="go">Mở trang →</span>' : '') + '</span></button>';
+                    '<span class="w">' + when(n.sentAt) + (n.linkUrl ? ' · <span class="go">Mở trang →</span>' : '') + '</span></span>' +
+                    (n.isRead ? '' : '<span class="dot" aria-label="Chưa đọc"></span>') + '</button>';
             }).join('');
         }
         async function load(reset) {
@@ -307,6 +342,14 @@
         document.addEventListener('click', function (e) { if (menu.classList.contains('show') && !wrap.contains(e.target)) close(); });
         document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && menu.classList.contains('show')) { close(); btn.focus(); } });
         more.addEventListener('click', function (e) { e.stopPropagation(); page++; load(false); });
+        wrap.querySelector('.nav-bell-tabs').addEventListener('click', function (e) {
+            var b = e.target.closest('[data-f]');
+            if (!b) return;
+            e.stopPropagation();
+            filter = b.dataset.f;
+            wrap.querySelectorAll('.nav-bell-tabs [data-f]').forEach(function (x) { var on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-selected', on ? 'true' : 'false'); });
+            render();
+        });
         document.getElementById('nav-bell-readall').addEventListener('click', async function (e) {
             e.stopPropagation();
             try { await Api.post('/api/notifications/read-all', {}); } catch (err) { return; }
@@ -960,7 +1003,7 @@
     }
 
     // Đổi số này mỗi khi sửa partials/*.html để trình duyệt không dùng bản menu cũ đã nhớ.
-    var PARTIAL_VERSION = 'ui3-20261210';
+    var PARTIAL_VERSION = 'pf-20261213';
     async function injectPartial(url, targetId) {
         var target = document.getElementById(targetId);
         if (!target) return;

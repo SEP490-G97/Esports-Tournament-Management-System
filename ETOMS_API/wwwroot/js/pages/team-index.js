@@ -1,5 +1,6 @@
 (function () {
     var PAGE_SIZE = 12;
+    var gameLogos = {};   // tên tựa game → logo (lấy từ /api/home/summary, có cache phía máy chủ); thiếu thì dùng biểu tượng
 
     function statusBadge(status) {
         return status === 'ACTIVE'
@@ -46,18 +47,25 @@
         var to = from + data.items.length - 1;
         var html = '<div style="color:var(--muted);font-size:.86rem;margin-bottom:16px"><strong class="text-ink">' + data.total + '</strong> đội phù hợp' +
             (data.totalPages > 1 ? ' · đang xem ' + from + '–' + to + ' (trang ' + data.page + '/' + data.totalPages + ')' : '') + '</div>';
-        html += '<div class="row g-3">';
+        html += '<div class="tm-grid">';
         data.items.forEach(function (t) {
-            var logo = t.logoUrl
-                ? '<img class="team-logo" src="' + Ui.escapeHtml(t.logoUrl) + '" alt="Logo ' + Ui.escapeHtml(t.name) + '" />'
-                : '<span class="team-logo">' + Ui.escapeHtml(t.tag && t.tag.length > 0 ? t.tag.substring(0, 1) : '?') + '</span>';
+            var logoUrl = Ui.safeUrl ? Ui.safeUrl(t.logoUrl) : t.logoUrl;
+            var initial = Ui.escapeHtml((t.tag || t.name || '?').trim().charAt(0).toUpperCase());
+            var logo = logoUrl
+                ? '<span class="tm-logo"><img src="' + Ui.escapeHtml(logoUrl) + '" alt="Logo ' + Ui.escapeHtml(t.name) + '" loading="lazy" /></span>'
+                : '<span class="tm-logo is-initial" aria-hidden="true">' + initial + '</span>';
+            var gLogo = gameLogos[t.gameTitle];
+            var game = '<span class="tm-game">' + (gLogo ? '<img src="' + Ui.escapeHtml(gLogo) + '" alt="" loading="lazy" />' : '<i class="ti ti-device-gamepad-2" aria-hidden="true"></i>') +
+                Ui.escapeHtml(t.gameTitle) + '</span>';
             html +=
-                '<div class="col-12 col-md-6 col-lg-4">' +
-                '<a class="team-card d-block h-100" href="/team/details.html?id=' + Number(t.teamId) + '">' +
-                '<div class="top">' + logo + '<div><div class="name">' + Ui.escapeHtml(t.name) + '</div><div class="tag">[' + Ui.escapeHtml(t.tag) + '] · ' + Ui.escapeHtml(t.gameTitle) + '</div></div></div>' +
-                '<div class="meta"><span class="cap" title="Đội trưởng: ' + Ui.escapeHtml(t.captainName) + '">' + Ui.escapeHtml(t.captainName) + '</span><span class="chips">' +
-                '<span class="badge badge-soft">' + Number(t.memberCount) + ' thành viên</span> ' + statusBadge(t.status) +
-                '</span></div></a></div>';
+                '<a class="tm-card' + (t.status === 'ACTIVE' ? '' : ' is-off') + '" href="/team/details.html?id=' + Number(t.teamId) + '">' +
+                '<div class="tm-top">' + logo + '<div class="tm-id"><h3 class="tm-name">' + Ui.escapeHtml(t.name) + '</h3>' +
+                '<div class="tm-tags"><span class="tm-tag">' + Ui.escapeHtml(t.tag) + '</span>' + game + '</div></div></div>' +
+                '<div class="tm-meta">' +
+                '<div class="tm-cap" title="Đội trưởng: ' + Ui.escapeHtml(t.captainName) + '"><i class="ti ti-crown" aria-hidden="true"></i><span><small>Đội trưởng</small><b>' + Ui.escapeHtml(t.captainName) + '</b></span></div>' +
+                '<div class="tm-mem"><b>' + Number(t.memberCount) + '</b><small>thành viên</small></div></div>' +
+                '<div class="tm-foot">' + statusBadge(t.status) + '<span class="tm-more">Xem hồ sơ<i class="ti ti-arrow-right" aria-hidden="true"></i></span></div>' +
+                '</a>';
         });
         html += '</div>' + renderPager(data.page, data.totalPages);
         root.innerHTML = html;
@@ -125,6 +133,10 @@
         });
 
         await populateGameOptions(gameId);
+        try {
+            var sum = await Api.get('/api/home/summary');
+            ((sum && sum.games) || []).forEach(function (g) { if (g.logoUrl) gameLogos[g.title] = Ui.safeUrl ? Ui.safeUrl(g.logoUrl) : g.logoUrl; });
+        } catch (e) { /* không có logo game vẫn hiện danh sách */ }
 
         var root = document.getElementById('result-root');
         // URL sửa tay sai số trang (chữ, 0, số âm) → báo ngay, không gọi API.
