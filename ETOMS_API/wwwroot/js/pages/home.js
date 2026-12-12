@@ -500,7 +500,7 @@
         root.innerHTML = rows.length ? '<ol class="ha-rank">' + rows.slice(0, 5).map(function (r) {
             var logo = Ui.safeUrl(r.logoUrl) ? '<img src="' + esc(Ui.safeUrl(r.logoUrl)) + '" alt="" loading="lazy">' : '<span class="ha-rank-ph">' + esc((r.teamTag || '?').substring(0, 2)) + '</span>';
             return '<li><a href="/team/details.html?id=' + Number(r.teamId) + '"><span class="ha-rank-no">' + Number(r.rank) + '</span>' + logo +
-                '<span class="ha-rank-name">' + esc(r.teamName) + '</span><span class="ha-rank-pt">' + Math.round(Number(r.achievementPoint) || 0).toLocaleString('vi-VN') + '<small>điểm</small></span></a></li>';
+                '<span class="ha-rank-name" title="' + esc(r.teamName) + '">' + esc(r.teamName) + '</span><span class="ha-rank-pt">' + Math.round(Number(r.achievementPoint) || 0).toLocaleString('vi-VN') + '<small>điểm</small></span></a></li>';
         }).join('') + '</ol>' : emptyHtml('ti-trophy-off', 'Tựa game này chưa có đội nào có điểm thành tích.');
     }
     function renderRankTabs(games) {
