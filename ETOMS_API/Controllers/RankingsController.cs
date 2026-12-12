@@ -1,5 +1,7 @@
 using ETOMS_API.Services.Interface;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Caching.Memory;
+using ETOMS_API.Repositories;
 
 namespace ETOMS_API.Controllers;
 
@@ -7,10 +9,12 @@ namespace ETOMS_API.Controllers;
 public sealed class RankingsController : ApiControllerBase
 {
     private readonly IRankingService _rankingService;
+    private readonly IMemoryCache _cache;
 
-    public RankingsController(IRankingService rankingService)
+    public RankingsController(IRankingService rankingService, IMemoryCache cache)
     {
         _rankingService = rankingService;
+        _cache = cache;
     }
 
     [HttpGet]
@@ -32,7 +36,12 @@ public sealed class RankingsController : ApiControllerBase
         return Ok(new
         {
             message = "Đã tải bảng xếp hạng.",
-            data = await _rankingService.GetLeaderboardAsync(gameId, season, cancellationToken)
+            // 12/12: bảng xếp hạng công khai, giữ 30 giây theo (tựa game, mùa); khóa gắn DataStamp nên có ghi DB là đọc bản mới
+            data = await _cache.GetOrCreateAsync(DataStamp.Key($"rank:{gameId}:{season}"), e =>
+            {
+                e.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(30);
+                return _rankingService.GetLeaderboardAsync(gameId, season, cancellationToken);
+            })
         });
     }
 
