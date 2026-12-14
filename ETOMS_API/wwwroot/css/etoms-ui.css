@@ -1662,3 +1662,12 @@ main.auth-stage { max-width: none; width: 100%; padding: 0; margin: 0; }
 }
 /* Tên đội dài trong bảng xếp hạng cột hẹp: xuống 2 dòng thay vì cắt "Băng Hồ Esp…" */
 .home-arena .ha-rank-name { white-space: normal; text-overflow: clip; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.25; }
+
+/* 14/12: hàng nút luôn được xuống dòng khi không đủ chỗ (trước chỉ xuống dòng ở màn nhỏ → nút tràn ra ngoài khung, dính chữ) */
+.btn-row { flex-wrap: wrap; }
+.btn-row.feat-actions { flex-wrap: nowrap; }
+.btn-row > .btn { max-width: 100%; }
+/* Công cụ trọng tài & Ban tổ chức (trang trận): lưới nút đều nhau, tên đội dài tự xuống dòng trong nút */
+.btn-row.md-tools { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.btn-row.md-tools > .btn { width: 100%; min-height: 44px; white-space: normal; line-height: 1.3; text-align: center; justify-content: center; overflow-wrap: anywhere; }
+@media (max-width: 575.98px) { .btn-row.md-tools { grid-template-columns: minmax(0, 1fr); } }

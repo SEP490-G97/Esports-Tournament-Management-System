@@ -236,8 +236,9 @@ var Ui = (function () {
     function tablePager(tbody, opts) {
         if (!tbody) return;
         var table = tbody.closest('table');
-        var host = (table && table.parentElement && table.parentElement.classList.contains('table-wrap')) ||
-            (table && table.parentElement && table.parentElement.classList.contains('table-responsive')) ? table.parentElement : table;
+        // 14/12: nhận cả khung cuộn .i3-table-wrap (bảng xếp hạng…) — trước đây thanh số trang bị nhét vào trong khung cuộn của bảng
+        var wrapEl = table && table.parentElement;
+        var host = wrapEl && (wrapEl.classList.contains('table-wrap') || wrapEl.classList.contains('table-responsive') || wrapEl.classList.contains('i3-table-wrap')) ? wrapEl : table;
         var items = opts.items || [], size = opts.pageSize || 10, page = 1, keyword = '', cols = opts.cols || 1;
         var search = host.previousElementSibling && host.previousElementSibling.hasAttribute('data-table-search') ? host.previousElementSibling : null;
         var pager = host.nextElementSibling && host.nextElementSibling.hasAttribute('data-table-pager') ? host.nextElementSibling : null;

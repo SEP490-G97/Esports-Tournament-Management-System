@@ -105,7 +105,7 @@ public class BracketService : IBracketService
         }
 
         // Idempotent: xóa cây cũ trước khi dựng lại — phải xóa các bảng phụ thuộc Match trước
-        // (MatchReport, Dispute, Livestream, MatchChatMessage, MatchGame, MatchRequest, Penalty).
+        // (MatchReport, Dispute, Livestream, MatchChatMessage, MatchGame, MatchRequest, Penalty, MatchPickBan).
         // Bọc trong 1 transaction: lỗi giữa chừng (vd sinh cây mới thất bại) phải rollback lại
         // cây CŨ, không để lại trạng thái dở dang (đã xóa cũ nhưng chưa có cây mới).
         await using var transaction = await _uow.BeginTransactionAsync(IsolationLevel.ReadCommitted);
@@ -128,6 +128,14 @@ public class BracketService : IBracketService
                 _uow.Repository<MatchRequest>().Remove(req);
             foreach (var p in await _uow.Repository<Penalty>().Query().Where(p => p.MatchId.HasValue && oldMatchIds.Contains(p.MatchId.Value)).ToListAsync())
                 _uow.Repository<Penalty>().Remove(p);
+            // 14/12: cấm/chọn bản đồ (MatchPickBan, GRL-07) cũng trỏ tới Match — thiếu bước này thì sinh lại nhánh lỗi
+            // FK_MatchPickBan_Match. Bảng mới có ở một số database (tự dò, xem PendingTables): chưa có bảng thì bỏ qua.
+            try
+            {
+                foreach (var pb in await _uow.Repository<MatchPickBan>().Query().Where(pb => oldMatchIds.Contains(pb.MatchId)).ToListAsync())
+                    _uow.Repository<MatchPickBan>().Remove(pb);
+            }
+            catch (System.Data.Common.DbException) { /* database chưa có bảng MatchPickBan */ }
             await _uow.SaveChangesAsync();
         }
         foreach (var m in oldMatches) _uow.Repository<Match>().Remove(m);

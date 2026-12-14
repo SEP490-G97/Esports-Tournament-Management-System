@@ -234,7 +234,7 @@
         }
 
         if (d.canManage) {
-            html += '<div class="card-etoms"><div class="body"><h3>Công cụ trọng tài &amp; Ban tổ chức</h3><div class="btn-row">' +
+            html += '<div class="card-etoms"><div class="body"><h3>Công cụ trọng tài &amp; Ban tổ chức</h3><div class="btn-row md-tools">' +
             ((closed && !d.awaitingDecision) || !bothTeams ? '' :
                 '<button class="btn btn-ghost" data-act="walkover" data-winner="' + d.teamAId + '">Thắng trắng cho ' + Ui.escapeHtml(d.teamAName) + '</button>' +
                 '<button class="btn btn-ghost" data-act="walkover" data-winner="' + d.teamBId + '">Thắng trắng cho ' + Ui.escapeHtml(d.teamBName) + '</button>' +
