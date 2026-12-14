@@ -297,28 +297,26 @@ public class ResultService : IResultService
         }
         else if (live is not null)
         {
-            // Góp ý 30/11 "hệ thống xử lý thay vì bằng tay": hai báo cáo lệch nhưng trọng tài đã ghi kết quả TỪNG VÁN ngay
-            // trong trận (Tỉ số trực tiếp) và đủ phân thắng thua → hệ thống tự xác nhận theo bản ghi đó, không cần mở tranh chấp.
+            // 14/12 (chốt TH4, TH5 của nhóm): hai báo cáo lệch nhau thì LUÔN mở tranh chấp, kể cả khi trọng tài đã ghi tỉ số
+            // trực tiếp. Trước đây hệ thống tự xác nhận theo trọng tài (góp ý 30/11) nên đội nhận tin "lệch" còn trọng tài thấy
+            // trận đã chốt đúng như mình ghi ("khớp"), không có tranh chấp nào. Nay nói rõ đội nào khớp / lệch với trọng tài.
             var (la, lb) = PerGameResult.Count(live);
-            match.ScoreA = la;
-            match.ScoreB = lb;
-            match.WinnerTeamId = la > lb ? match.TeamAid : match.TeamBid;
-            match.Status = "VERIFIED";
-            match.ResultSource = "VAR_RULING";
-            match.VerifiedAt = DateTime.UtcNow;
-            _uow.Repository<Match>().Update(match);
-            foreach (var r in reports) { r.Status = "CONFLICTING"; _uow.Repository<MatchReport>().Update(r); }
-            await _uow.Repository<AuditLog>().AddAsync(new AuditLog
-            {
-                ActorAccountId = null, TournamentId = match.TournamentId, ActionType = "AUTO_VERIFY", ObjectType = "MATCH", ObjectId = match.MatchId,
-                AfterValue = $"ScoreA={la};ScoreB={lb};WinnerTeamId={match.WinnerTeamId};Games={PerGameResult.ToStored(live)}",
-                Reason = "Hai báo cáo lệch nhau; hệ thống tự xác nhận theo kết quả từng ván trọng tài ghi trực tiếp trong trận."
-            });
-            await NotifyTeamsAsync(match, "MATCH_RESULT", "Kết quả trận đã được xác nhận",
-                $"Trận #{match.MatchId}: báo cáo của hai đội lệch nhau nên hệ thống dùng kết quả từng ván trọng tài ghi trực tiếp trong trận — tỉ số {la}-{lb}.",
-                "/match/detail.html?id=" + match.MatchId);
-            await _uow.SaveChangesAsync();
-            return match.WinnerTeamId;
+            var names = await _uow.Repository<Team>().Query().AsNoTracking()
+                .Where(t => t.TeamId == match.TeamAid || t.TeamId == match.TeamBid)
+                .ToDictionaryAsync(t => t.TeamId, t => t.Name);
+            string Name(int teamId) => names.TryGetValue(teamId, out var n) ? n : "Một đội";
+            var okRep = reports.FirstOrDefault(r => SameAsLive(r, live));
+            string detail = okRep is not null
+                // TH5: một đội khớp trọng tài, đội kia lệch
+                ? $"báo cáo của {Name(okRep.TeamId)} ({okRep.ReportedScoreA}-{okRep.ReportedScoreB}) khớp kết quả trọng tài ghi trong trận ({la}-{lb}), " +
+                  $"còn báo cáo của {Name(reports.First(r => r != okRep).TeamId)} ({reports.First(r => r != okRep).ReportedScoreA}-{reports.First(r => r != okRep).ReportedScoreB}) bị lệch"
+                // TH4: cả hai đội đều lệch với trọng tài và lệch nhau
+                : $"hai đội báo khác nhau ({Name(repA.TeamId)} {repA.ReportedScoreA}-{repA.ReportedScoreB}, {Name(repB.TeamId)} {repB.ReportedScoreA}-{repB.ReportedScoreB}) " +
+                  $"và đều lệch kết quả trọng tài ghi trong trận ({la}-{lb})";
+            await OpenConflictDisputeAsync(match, reports,
+                $"Trận #{match.MatchId}: {detail}. Trận đã bị khóa, mở hồ sơ tranh chấp để phân xử.",
+                $"Trận #{match.MatchId}: kết quả lệch — {detail}. Trận chuyển sang tranh chấp; trọng tài sẽ xem bằng chứng và ra phán quyết, kết quả sẽ được thông báo cho cả hai đội.");
+            return null;
         }
         else
         {

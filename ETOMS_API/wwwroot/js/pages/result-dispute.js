@@ -19,7 +19,23 @@
         if (d.openReason === 'CONFLICTING_REPORT' && g.length > 0 &&
             g.every(function (x) { return x.byTeamA === x.byTeamB; }) && g.some(function (x) { return !x.agreed; }))
             return 'Báo cáo hai đội khớp nhau nhưng lệch tỉ số trọng tài ghi trực tiếp';
+        // 14/12: hai báo cáo lệch nhau mà trọng tài đã ghi tỉ số trực tiếp → nói rõ đội nào khớp trọng tài (TH5) hay cả hai lệch (TH4)
+        var lv = liveTotal(d);
+        if (d.openReason === 'CONFLICTING_REPORT' && lv && (d.reports || []).length >= 2) {
+            var ok = d.reports.filter(function (r) { return r.scoreA === lv.a && r.scoreB === lv.b; });
+            if (ok.length === 1) {
+                var bad = d.reports.filter(function (r) { return r !== ok[0]; })[0];
+                return 'Báo cáo của ' + ok[0].teamName + ' khớp trọng tài (' + lv.a + '-' + lv.b + '), báo cáo của ' + bad.teamName + ' lệch';
+            }
+            if (!ok.length) return 'Hai báo cáo lệch nhau và đều lệch tỉ số trọng tài ghi trực tiếp (' + lv.a + '-' + lv.b + ')';
+        }
         return reasonLabel(d.openReason);
+    }
+    // Tỉ số chung cuộc theo các ván trọng tài ghi trực tiếp (null nếu trọng tài chưa ghi ván nào)
+    function liveTotal(d) {
+        var a = 0, b = 0, any = false;
+        (d.games || []).forEach(function (x) { if (x.live === 'A') { a++; any = true; } else if (x.live === 'B') { b++; any = true; } });
+        return any ? { a: a, b: b } : null;
     }
     function statusLabel(s) {
         return s === 'UNDER_REVIEW' ? 'Đang xem xét' : s === 'RESOLVED' ? 'Đã phán quyết' : s === 'CLOSED' ? 'Đã đóng' : 'Mới mở';
@@ -90,8 +106,11 @@
             '<div class="dp-games"><div class="dp-game dp-game-head"><span>Ván</span><span>' + Ui.escapeHtml(d.teamAName) + ' khai</span><span>' +
             Ui.escapeHtml(d.teamBName) + ' khai</span><span>Trọng tài ghi trực tiếp</span><span>Kết luận</span></div>' +
             shownGames.map(function (g) {
+                // 14/12: ván lệch mà trọng tài đã ghi → nêu đội khai đúng theo trọng tài (một đội khớp, một đội lệch)
+                var rightSide = g.live && g.byTeamA !== g.byTeamB ? (g.byTeamA === g.live ? 'A' : g.byTeamB === g.live ? 'B' : null) : null;
                 var st = g.agreed ? '<span class="badge badge-active">Khớp</span>'
                     : g.byTeamA && g.byTeamA === g.byTeamB ? '<span class="badge badge-danger">Lệch trọng tài</span>'
+                    : rightSide ? '<span class="badge badge-danger" title="Đội khai đúng theo trọng tài">Lệch · ' + Ui.escapeHtml(sideName(rightSide)) + ' khớp trọng tài</span>'
                     : '<span class="badge badge-danger">Lệch</span>';
                 return '<div class="dp-game' + (g.agreed ? '' : ' is-diff') + '"><span class="dp-game-no">Ván ' + g.gameNo + '</span>' +
                     '<span data-k="' + Ui.escapeHtml(d.teamAName) + ' khai">' + chip(g.byTeamA) + '</span>' +
