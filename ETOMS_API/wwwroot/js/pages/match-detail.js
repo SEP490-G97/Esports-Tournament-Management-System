@@ -13,6 +13,39 @@
 
     function statusLabel(s) { return STATUS_LABEL[s] || s; }
 
+    // Vẽ lại trang mà không mất chữ người dùng đang gõ: nhớ các ô đã sửa (khóa = id hoặc name), ô đang chọn và con trỏ,
+    // vẽ lại xong thì trả về đúng chỗ. Ô không sửa gì thì lấy giá trị mới từ máy chủ.
+    async function keepInputs(fn) {
+        function keyOf(el) { return el.id ? '#' + el.id : (el.name ? '@' + el.name : null); }
+        var saved = {}, focusKey = null, selStart = null, selEnd = null;
+        root.querySelectorAll('input, textarea, select').forEach(function (el) {
+            var k = keyOf(el);
+            if (!k || el.type === 'hidden' || el.type === 'file') return;
+            var dirty = el.type === 'checkbox' || el.type === 'radio' ? el.checked !== el.defaultChecked
+                : el.tagName === 'SELECT' ? el.selectedIndex !== Math.max(0, [].findIndex.call(el.options, function (o) { return o.defaultSelected; }))
+                : el.value !== el.defaultValue;
+            if (dirty) saved[k] = { value: el.value, checked: el.checked };
+        });
+        var a = document.activeElement;
+        if (a && root.contains(a) && keyOf(a)) {
+            focusKey = keyOf(a);
+            try { selStart = a.selectionStart; selEnd = a.selectionEnd; } catch (e) { }
+        }
+        await fn();
+        Object.keys(saved).forEach(function (k) {
+            var el = root.querySelector(k.charAt(0) === '#' ? k : '[name="' + k.slice(1) + '"]');
+            if (!el) return;
+            if (el.type === 'checkbox' || el.type === 'radio') el.checked = saved[k].checked; else el.value = saved[k].value;
+        });
+        if (focusKey) {
+            var f = root.querySelector(focusKey.charAt(0) === '#' ? focusKey : '[name="' + focusKey.slice(1) + '"]');
+            if (f) {
+                try { f.focus({ preventScroll: true }); } catch (e) { f.focus(); }
+                try { if (selStart != null) f.setSelectionRange(selStart, selEnd); } catch (e) { }
+            }
+        }
+    }
+
     async function load() {
         var detail;
         try { detail = await Api.get('/api/matches/' + matchId + '/ops'); }
@@ -463,9 +496,12 @@
         load();
         // Thời gian thực (04/12): trọng tài điểm danh / nhập tỉ số, đội kia báo cáo… thì trang trận tự vẽ lại.
         // Chỉ có tin nhắn phòng chờ mới thì không vẽ lại cả trang (phòng chờ tự lấy tin, giữ chỗ đang gõ).
+        // 14/12: trước đây trang HOÃN vẽ lại khi con trỏ đang ở một ô nhập (chat phòng chờ, mã phòng, tỉ số…) — trang của
+        // Ban tổ chức gần như luôn có ô đang chọn nên đội trưởng điểm danh mà BTC không thấy, phải F5. Nay vẽ lại ngay
+        // (whileTyping) nhưng giữ nguyên chữ đang gõ dở, ô đang chọn và vị trí con trỏ.
         if (window.EtomsLive) EtomsLive.watch(null, function (got) {
             if (got.every(function (t) { return t.indexOf("matchchatmessage:") === 0 || /^(match|team|account|tournament):\d+$/.test(t); })) return;
-            load();
-        });
+            return keepInputs(load);
+        }, { whileTyping: true });
     });
 })();
