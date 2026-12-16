@@ -1,4 +1,5 @@
 ﻿using ETOMS_API.DTOs.Recruitment;
+using ETOMS_API.Exceptions;
 using ETOMS_API.Models;
 using ETOMS_API.Repositories; // Thư mục chứa EtomsDbContext
 using ETOMS_API.Services.Interface;
@@ -26,7 +27,7 @@ namespace ETOMS_API.Services.Impl
         {
             var role = await _context.Accounts.Where(a => a.AccountId == accountId).Select(a => a.Role).FirstOrDefaultAsync();
             if (role != "PLAYER")
-                throw new InvalidOperationException("Chỉ tài khoản tuyển thủ được đăng tin tìm đội, tuyển người hoặc ứng tuyển. Ban tổ chức và quản trị viên không tham gia đội.");
+                throw new ForbiddenException("Chỉ tài khoản tuyển thủ được đăng tin tìm đội, tuyển người hoặc ứng tuyển. Ban tổ chức và quản trị viên không tham gia đội.");
         }
 
         public async Task<int> CreateLFPPostAsync(int accountId, CreateLFPPostDto dto)
@@ -38,16 +39,16 @@ namespace ETOMS_API.Services.Impl
                 .FirstOrDefaultAsync(t => t.TeamId == dto.TeamId);
 
             if (team == null)
-                throw new KeyNotFoundException("Không tìm thấy thông tin đội tuyển.");
+                throw new NotFoundException("Không tìm thấy thông tin đội tuyển.");
 
             if (team.CaptainAccountId != accountId)
-                throw new UnauthorizedAccessException("Chỉ có Đội trưởng mới được đăng tin tuyển người.");
+                throw new ForbiddenException("Chỉ có Đội trưởng mới được đăng tin tuyển người.");
 
             int activeMembersCount = team.TeamMembers.Count(tm => tm.Status == "ACTIVE");
             int maxRoster = team.Game.MaxStarters + team.Game.MaxSubstitutes;
 
             if (activeMembersCount >= maxRoster)
-                throw new InvalidOperationException("Đội đã đủ người (chính thức & dự bị), không thể đăng tin tuyển thêm.");
+                throw new ConflictException("Đội đã đủ người (chính thức & dự bị), không thể đăng tin tuyển thêm.");
 
             var post = new RecruitmentPost
             {
@@ -73,7 +74,7 @@ namespace ETOMS_API.Services.Impl
             var hasCredential = await _context.PlayerCredentials
                 .AnyAsync(pc => pc.AccountId == accountId && pc.GameId == dto.GameId);
             if (!hasCredential)
-                throw new InvalidOperationException("Bạn chưa cập nhật thông tin In-game (IGN) cho Game này.");
+                throw new BadRequestException("Bạn chưa cập nhật thông tin In-game (IGN) cho Game này.");
 
             var oldPosts = await _context.RecruitmentPosts
                 .Where(p => p.AuthorAccountId == accountId && p.PostType == PostLookingForTeam && p.GameId == dto.GameId && p.Status == "OPEN")
@@ -163,22 +164,22 @@ namespace ETOMS_API.Services.Impl
                 .FirstOrDefaultAsync(p => p.RecruitmentPostId == dto.PostId && p.Status == "OPEN");
 
             if (post == null || !post.TeamId.HasValue || post.Team is null)
-                throw new KeyNotFoundException("Bài đăng tuyển không tồn tại hoặc đã đóng.");
+                throw new NotFoundException("Bài đăng tuyển không tồn tại hoặc đã đóng.");
 
             var alreadyInThisTeam = await _context.TeamMembers
                 .AnyAsync(tm => tm.AccountId == accountId && tm.Status == "ACTIVE" && tm.TeamId == post.TeamId);
             if (alreadyInThisTeam)
-                throw new InvalidOperationException("Bạn đã là thành viên của đội này.");
+                throw new ConflictException("Bạn đã là thành viên của đội này.");
 
             var inAnotherTeam = await _context.TeamMembers
                 .AnyAsync(tm => tm.AccountId == accountId && tm.Status == "ACTIVE" && tm.Team.GameId == post.Team.GameId);
             if (inAnotherTeam)
-                throw new InvalidOperationException("Bạn đã tham gia một đội tuyển khác của tựa game này (mỗi tựa game chỉ được ở một đội).");
+                throw new ConflictException("Bạn đã tham gia một đội tuyển khác của tựa game này (mỗi tựa game chỉ được ở một đội).");
 
             var existingMember = await _context.TeamMembers
                 .AnyAsync(tm => tm.TeamId == post.TeamId && tm.AccountId == accountId && tm.Status == "PENDING");
             if (existingMember)
-                throw new InvalidOperationException("Bạn đã nộp đơn ứng tuyển vào đội này và đang chờ duyệt.");
+                throw new ConflictException("Bạn đã nộp đơn ứng tuyển vào đội này và đang chờ duyệt.");
 
             var pendingMember = new TeamMember
             {
@@ -208,10 +209,10 @@ namespace ETOMS_API.Services.Impl
                     .FirstOrDefaultAsync(m => m.TeamMemberId == teamMemberId && m.Status == "PENDING");
 
                 if (member == null)
-                    throw new KeyNotFoundException("Yêu cầu ứng tuyển không tồn tại hoặc đã xử lý.");
+                    throw new NotFoundException("Yêu cầu ứng tuyển không tồn tại hoặc đã xử lý.");
 
                 if (member.Team.CaptainAccountId != captainAccountId)
-                    throw new UnauthorizedAccessException("Bạn không phải Đội trưởng của đội tuyển này.");
+                    throw new ForbiddenException("Bạn không phải Đội trưởng của đội tuyển này.");
 
                 if (!dto.IsAccepted)
                 {
@@ -229,7 +230,7 @@ namespace ETOMS_API.Services.Impl
                 {
                     if (currentSubs >= member.Team.Game.MaxSubstitutes)
                     {
-                        throw new InvalidOperationException("Đội tuyển đã đủ cả suất chính thức lẫn dự bị.");
+                        throw new ConflictException("Đội tuyển đã đủ cả suất chính thức lẫn dự bị.");
                     }
                     assignedSlot = "SUBSTITUTE";
                 }
@@ -274,20 +275,20 @@ namespace ETOMS_API.Services.Impl
         {
             var team = await _context.Teams.FindAsync(dto.TeamId);
             if (team == null)
-                throw new KeyNotFoundException("Không tìm thấy thông tin đội.");
+                throw new NotFoundException("Không tìm thấy thông tin đội.");
 
             if (team.CaptainAccountId != captainAccountId)
-                throw new UnauthorizedAccessException("Bạn không phải Đội trưởng của đội này.");
+                throw new ForbiddenException("Bạn không phải Đội trưởng của đội này.");
 
             var player = await _context.Accounts.FindAsync(dto.PlayerAccountId);
             if (player == null || player.Status != "ACTIVE" || player.Role != "PLAYER")
-                throw new KeyNotFoundException("Không tìm thấy tuyển thủ được mời.");
+                throw new NotFoundException("Không tìm thấy tuyển thủ được mời.");
             if (dto.PlayerAccountId == captainAccountId)
-                throw new InvalidOperationException("Không thể tự mời chính mình.");
+                throw new BadRequestException("Không thể tự mời chính mình.");
             if (await _context.TeamMembers.AnyAsync(tm => tm.AccountId == dto.PlayerAccountId && tm.Status == "ACTIVE" && tm.GameId == team.GameId))
-                throw new InvalidOperationException("Tuyển thủ này đã ở một đội của tựa game này.");
+                throw new ConflictException("Tuyển thủ này đã ở một đội của tựa game này.");
             if (await _context.TeamMembers.AnyAsync(tm => tm.AccountId == dto.PlayerAccountId && tm.TeamId == dto.TeamId && tm.Status == "PENDING"))
-                throw new InvalidOperationException("Đã có lời mời/đơn đang chờ giữa đội và tuyển thủ này.");
+                throw new ConflictException("Đã có lời mời/đơn đang chờ giữa đội và tuyển thủ này.");
 
             var inviteMember = new TeamMember
             {
@@ -340,7 +341,7 @@ namespace ETOMS_API.Services.Impl
         {
             var m = await _context.TeamMembers.FirstOrDefaultAsync(x => x.TeamMemberId == teamMemberId
                 && x.AccountId == accountId && x.Status == "PENDING" && x.Direction == "APPLIED")
-                ?? throw new KeyNotFoundException("Không tìm thấy đơn ứng tuyển đang chờ.");
+                ?? throw new NotFoundException("Không tìm thấy đơn ứng tuyển đang chờ.");
             m.Status = "REJECTED";
             await _context.SaveChangesAsync();
             return true;

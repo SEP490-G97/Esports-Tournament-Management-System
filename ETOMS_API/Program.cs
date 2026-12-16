@@ -148,6 +148,8 @@ builder.Services.AddControllers(o => o.ModelBinderProviders.Insert(0, new RunToC
     };
 });
 
+builder.Services.AddExceptionHandler<ETOMS_API.Exceptions.GlobalExceptionHandler>();
+
 builder.Services.AddOpenApi();
 
 // SignalR cho thông báo/tỉ số trực tiếp (NOT-01, LIVE). Người nhận = claim "sub" (mã tài khoản) của JWT.
@@ -301,6 +303,11 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
+// Xử lý ngoại lệ tập trung cho API (Exceptions/GlobalExceptionHandler.cs, như @ControllerAdvice của Spring): mọi lỗi chưa bắt
+// thành JSON { message, fieldErrors } đúng mã HTTP. Đứng NGOÀI CÙNG để các lớp dưới (yêu cầu bị hủy, chạy lại khi kết nối
+// database chết) được xử lý trước; lỗi còn lại mới tới đây. Trang HTML dùng /errors/500.html (UseWhen bên dưới).
+app.UseWhen(ctx => ctx.Request.Path.StartsWithSegments("/api"), branch => branch.UseExceptionHandler(_ => { }));
+
 // Người dùng bấm Back / chuyển trang khi trang đang tải (góp ý 22/11 "back nhiều trang thì lỗi"): trình duyệt hủy yêu cầu,
 // truy vấn đang chạy bị ngắt và ném OperationCanceledException (MySQL: MySqlException "Query execution was interrupted").
 // Trước đây không ai bắt nên Visual Studio dừng vào code (user-unhandled) và log ghi đỏ dù ứng dụng không hỏng.
@@ -335,30 +342,6 @@ app.Use(async (ctx, next) =>
         finally { ctx.RequestServices = previous; }
     }
 });
-// Góp ý 25/11 (livestream bị gỡ khi người khác đang ở trang, tải lại thì "nhảy ra code chỗ SaveChanges"):
-// dữ liệu vừa bị người khác xóa / đổi giữa lúc đọc và lưu → EF ném DbUpdateConcurrencyException (0 dòng bị ảnh hưởng)
-// hoặc lỗi khóa ngoại MySQL 1451/1452. Với API, trả 409 + thông báo tiếng Việt thay vì lỗi 500 (và Visual Studio không dừng vào code).
-app.Use(async (ctx, next) =>
-{
-    if (!ctx.Request.Path.StartsWithSegments("/api")) { await next(); return; }
-    try { await next(); }
-    catch (Exception ex) when (IsStaleData(ex) && !ctx.Response.HasStarted)
-    {
-        ctx.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("StaleData")
-            .LogWarning("Dữ liệu đã bị thay đổi/xóa trước khi lưu: {Method} {Path} — {Error}", ctx.Request.Method, ctx.Request.Path, ex.GetBaseException().Message);
-        ctx.Response.Clear();
-        ctx.Response.StatusCode = StatusCodes.Status409Conflict;
-        await ctx.Response.WriteAsJsonAsync(new { message = "Dữ liệu bạn đang thao tác vừa được người khác thay đổi hoặc gỡ. Vui lòng tải lại trang rồi thử lại." });
-    }
-});
-static bool IsStaleData(Exception? ex)
-{
-    for (; ex is not null; ex = ex.InnerException)
-        if (ex is Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException
-            || (ex is MySql.Data.MySqlClient.MySqlException m && (m.Number == 1451 || m.Number == 1452)))
-            return true;
-    return false;
-}
 static bool IsCancellation(Exception? ex)
 {
     for (; ex is not null; ex = ex.InnerException)
