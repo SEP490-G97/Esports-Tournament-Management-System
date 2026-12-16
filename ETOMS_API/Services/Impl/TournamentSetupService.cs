@@ -1,4 +1,5 @@
 ﻿using ETOMS_API.DTOs.TournamentSetup;
+using ETOMS_API.Exceptions;
 using ETOMS_API.Models;
 using ETOMS_API.Repositories;
 using ETOMS_API.Services.Interface;
@@ -68,7 +69,7 @@ namespace ETOMS_API.Services.Impl
         {
             var tournament = await _context.Tournaments.FindAsync(tournamentId);
             if (tournament == null || tournament.Status != "DRAFT")
-                throw new ArgumentException("Giải đấu không tồn tại hoặc đã công bố — sửa ở trang Sửa thông tin.");
+                throw new BadRequestException("Giải đấu không tồn tại hoặc đã công bố — sửa ở trang Sửa thông tin.");
             var v = await ValidateStep1Async(tournament.OrganizerAccountId, dto);
             var gameChanged = tournament.GameId != v.Game.GameId;
             ApplyStep1(tournament, v, gameChanged);
@@ -104,24 +105,24 @@ namespace ETOMS_API.Services.Impl
         {
             var name = (dto.Name ?? "").Trim();
             if (name.Length < 3 || name.Length > 200)
-                throw new ArgumentException("Tên giải đấu phải từ 3 đến 200 ký tự.");
+                throw new BadRequestException("Tên giải đấu phải từ 3 đến 200 ký tự.");
 
             var format = (dto.Format ?? "").Trim().ToUpperInvariant();
             if (!Formats.Contains(format))
-                throw new ArgumentException("Thể thức giải đấu không hợp lệ.");
+                throw new BadRequestException("Thể thức giải đấu không hợp lệ.");
 
             var game = await _context.Games.FindAsync(dto.GameId);
             if (game == null || game.Status != "ACTIVE")
-                throw new ArgumentException("Tựa game được chọn không tồn tại hoặc đã ngừng hoạt động.");
+                throw new BadRequestException("Tựa game được chọn không tồn tại hoặc đã ngừng hoạt động.");
 
             int? groupCount = null, advancePerGroup = null;
             if (format == "HYBRID")
             {
                 // Góp ý nhóm 18/11: số bảng là lũy thừa của 2 (2, 4, 8, 16) để cây knockout sau vòng bảng cân.
                 if (dto.GroupCount is not (2 or 4 or 8 or 16))
-                    throw new ArgumentException("Số bảng đấu phải là lũy thừa của 2: 2, 4, 8 hoặc 16.");
+                    throw new BadRequestException("Số bảng đấu phải là lũy thừa của 2: 2, 4, 8 hoặc 16.");
                 if (dto.AdvancingPerGroup is not (>= 1 and <= 8))
-                    throw new ArgumentException("Số đội đi tiếp mỗi bảng phải từ 1 đến 8.");
+                    throw new BadRequestException("Số đội đi tiếp mỗi bảng phải từ 1 đến 8.");
                 groupCount = dto.GroupCount;
                 advancePerGroup = dto.AdvancingPerGroup;
             }
@@ -136,20 +137,20 @@ namespace ETOMS_API.Services.Impl
             // thì phải lập đơn vị (chờ Admin duyệt) hoặc được một đơn vị mời vào trước. Không gõ tay tên đơn vị.
             var identity = await GetOrganizerIdentityAsync(organizerAccountId);
             if (identity.Organizations.Count == 0)
-                throw new ArgumentException("Bạn chưa thuộc đơn vị tổ chức nào đã được duyệt (với vai trò Chủ nhiệm hoặc Điều hành giải). Hãy lập đơn vị ở trang Tổ chức hoặc nhờ chủ nhiệm một đơn vị mời bạn.");
+                throw new BadRequestException("Bạn chưa thuộc đơn vị tổ chức nào đã được duyệt (với vai trò Chủ nhiệm hoặc Điều hành giải). Hãy lập đơn vị ở trang Tổ chức hoặc nhờ chủ nhiệm một đơn vị mời bạn.");
             var org = dto.OrganizationId is int orgId
                 ? identity.Organizations.FirstOrDefault(o => o.OrganizationId == orgId)
-                  ?? throw new ArgumentException("Bạn chỉ chọn được đơn vị tổ chức đã duyệt mà bạn là chủ nhiệm hoặc người điều hành giải.")
+                  ?? throw new BadRequestException("Bạn chỉ chọn được đơn vị tổ chức đã duyệt mà bạn là chủ nhiệm hoặc người điều hành giải.")
                 : identity.Organizations.Count == 1
                     ? identity.Organizations[0]
-                    : throw new ArgumentException("Hãy chọn đơn vị tổ chức đứng tên giải.");
+                    : throw new BadRequestException("Hãy chọn đơn vị tổ chức đứng tên giải.");
             string organizingUnit = org.Name;
             int? organizationId = org.OrganizationId;
             if (organizingUnit.Length > 200) organizingUnit = organizingUnit[..200];
-            if (description.Length > 4000) throw new ArgumentException("Mô tả giải tối đa 4000 ký tự.");
+            if (description.Length > 4000) throw new BadRequestException("Mô tả giải tối đa 4000 ký tự.");
             // Cùng giới hạn với trang Sửa thông tin giải (TournamentSettingsValues) và cột Region VARCHAR(100), ContactInfo VARCHAR(300).
-            if ((dto.Location ?? "").Trim().Length > 100) throw new ArgumentException("Khu vực tối đa 100 ký tự.");
-            if ((dto.ContactInfo ?? "").Trim().Length > 300) throw new ArgumentException("Thông tin liên hệ tối đa 300 ký tự.");
+            if ((dto.Location ?? "").Trim().Length > 100) throw new BadRequestException("Khu vực tối đa 100 ký tự.");
+            if ((dto.ContactInfo ?? "").Trim().Length > 300) throw new BadRequestException("Thông tin liên hệ tối đa 300 ký tự.");
 
             return new Step1Values(name, format, game, groupCount, advancePerGroup,
                 description.Length == 0 ? null : description,
@@ -163,7 +164,7 @@ namespace ETOMS_API.Services.Impl
         {
             var tournament = await _context.Tournaments.FindAsync(tournamentId);
             if (tournament == null || tournament.Status != "DRAFT")
-                throw new ArgumentException("Giải đấu không tồn tại hoặc không ở trạng thái nháp.");
+                throw new BadRequestException("Giải đấu không tồn tại hoặc không ở trạng thái nháp.");
 
             var open = DateTime.SpecifyKind(dto.RegistrationOpenDate.ToUniversalTime(), DateTimeKind.Utc);
             var close = DateTime.SpecifyKind(dto.RegistrationCloseDate.ToUniversalTime(), DateTimeKind.Utc);
@@ -173,21 +174,21 @@ namespace ETOMS_API.Services.Impl
             // Góp ý nhóm 18/11: cả 4 mốc phải từ hiện tại trở đi (cho lệch 5 phút vì người dùng chọn giờ rồi mới bấm lưu).
             var earliest = DateTime.UtcNow.AddMinutes(-5);
             if (open < earliest)
-                throw new ArgumentException("Thời gian mở đăng ký phải từ hiện tại trở đi, không chọn ngày đã qua.");
+                throw new BadRequestException("Thời gian mở đăng ký phải từ hiện tại trở đi, không chọn ngày đã qua.");
             if (close <= DateTime.UtcNow || start <= DateTime.UtcNow || end <= DateTime.UtcNow)
-                throw new ArgumentException("Thời gian đóng đăng ký, khai mạc và kết thúc phải ở tương lai.");
+                throw new BadRequestException("Thời gian đóng đăng ký, khai mạc và kết thúc phải ở tương lai.");
             if (ETOMS_API.Utils.TournamentTimeline.Check(open, close, start, end) is { } bad)
-                throw new ArgumentException(bad.Message);
+                throw new BadRequestException(bad.Message);
 
             if (dto.MaxTeams < 4 || dto.MaxTeams > 128 || !IsPowerOfTwo(dto.MaxTeams))
-                throw new ArgumentException("Số đội tối đa phải là lũy thừa của 2, từ 4 đến 128 (4, 8, 16, 32, 64, 128).");
+                throw new BadRequestException("Số đội tối đa phải là lũy thừa của 2, từ 4 đến 128 (4, 8, 16, 32, 64, 128).");
 
             if (tournament.Format == "HYBRID" && tournament.GroupCount is int groups && tournament.AdvancePerGroup is int advance)
             {
                 if (dto.MaxTeams < groups * 2)
-                    throw new ArgumentException($"Với {groups} bảng, mỗi bảng cần ít nhất 2 đội — số đội tối đa phải từ {groups * 2} trở lên.");
+                    throw new BadRequestException($"Với {groups} bảng, mỗi bảng cần ít nhất 2 đội — số đội tối đa phải từ {groups * 2} trở lên.");
                 if (groups * advance > dto.MaxTeams / 2)
-                    throw new ArgumentException($"{groups} bảng × {advance} đội đi tiếp = {groups * advance} đội vào knockout, quá nhiều so với {dto.MaxTeams} đội tham dự.");
+                    throw new BadRequestException($"{groups} bảng × {advance} đội đi tiếp = {groups * advance} đội vào knockout, quá nhiều so với {dto.MaxTeams} đội tham dự.");
             }
 
             tournament.RegOpenAt = open;
@@ -217,7 +218,7 @@ namespace ETOMS_API.Services.Impl
         public async Task<Step3BoBoardDto> GetStep3BoConfigAsync(int tournamentId)
         {
             var t = await _context.Tournaments.AsNoTracking().FirstOrDefaultAsync(x => x.TournamentId == tournamentId)
-                ?? throw new KeyNotFoundException("Không tìm thấy giải đấu.");
+                ?? throw new NotFoundException("Không tìm thấy giải đấu.");
             var (teams, rounds) = KnockoutShape(t);
             var board = new Step3BoBoardDto { Format = t.Format, KnockoutTeams = teams };
             if (rounds == 0)
@@ -242,12 +243,12 @@ namespace ETOMS_API.Services.Impl
         {
             var tournament = await _context.Tournaments.FindAsync(tournamentId);
             if (tournament == null || tournament.Status != "DRAFT")
-                throw new ArgumentException("Giải đấu không ở trạng thái hợp lệ để chỉnh sửa.");
+                throw new BadRequestException("Giải đấu không ở trạng thái hợp lệ để chỉnh sửa.");
 
             if (dto?.RoundConfigs == null)
-                throw new ArgumentException("Thiếu cấu hình Best of.");
+                throw new BadRequestException("Thiếu cấu hình Best of.");
             if (dto.RoundConfigs.Any(r => r.BestOf is not (1 or 3 or 5 or 7)))
-                throw new ArgumentException("Số ván mỗi trận (Best of) chỉ được là 1, 3, 5 hoặc 7.");
+                throw new BadRequestException("Số ván mỗi trận (Best of) chỉ được là 1, 3, 5 hoặc 7.");
 
             var (_, rounds) = KnockoutShape(tournament);
             if (rounds == 0)
@@ -275,18 +276,18 @@ namespace ETOMS_API.Services.Impl
                     if (round is null) continue;
                 }
                 if (round < 1 || round > rounds)
-                    throw new ArgumentException($"Vòng {round} không có trong nhánh của giải (giải có {rounds} vòng knockout).");
+                    throw new BadRequestException($"Vòng {round} không có trong nhánh của giải (giải có {rounds} vòng knockout).");
                 if (!byRound.TryAdd(round.Value, r.BestOf))
-                    throw new ArgumentException($"Vòng {BracketLabels.KnockoutRound(rounds, round)} bị khai báo hai lần.");
+                    throw new BadRequestException($"Vòng {BracketLabels.KnockoutRound(rounds, round)} bị khai báo hai lần.");
             }
             if (dto.RoundConfigs.Any(r => r.RoundNo.HasValue) && byRound.Count != rounds)
-                throw new ArgumentException("Hãy chọn Best of cho đủ tất cả các vòng.");
+                throw new BadRequestException("Hãy chọn Best of cho đủ tất cả các vòng.");
 
             var parts = byRound.OrderBy(kv => kv.Key)
                 .Select(kv => (kv.Key == rounds ? "F" : "R" + kv.Key) + ":" + kv.Value).ToList();
             var value = parts.Count == 0 ? null : string.Join(",", parts);
             if (value is { Length: > 100 })
-                throw new ArgumentException("Cấu hình Best of quá dài.");
+                throw new BadRequestException("Cấu hình Best of quá dài.");
             tournament.BestOfPerRound = value;
 
             await _context.SaveChangesAsync();
@@ -298,16 +299,16 @@ namespace ETOMS_API.Services.Impl
         {
             var tournament = await _context.Tournaments.FindAsync(tournamentId);
             if (tournament == null || tournament.Status != "DRAFT")
-                throw new ArgumentException("Giải đấu không ở trạng thái hợp lệ.");
+                throw new BadRequestException("Giải đấu không ở trạng thái hợp lệ.");
 
             if (dto.EntryFee < 0 || dto.EntryFee > 100_000_000)
-                throw new ArgumentException("Lệ phí tham gia phải từ 0 đến 100.000.000 VNĐ.");
+                throw new BadRequestException("Lệ phí tham gia phải từ 0 đến 100.000.000 VNĐ.");
 
             // Ngân hàng phải nằm trong danh sách, số tài khoản 6–20 chữ số, chủ tài khoản IN HOA không dấu.
             var error = ETOMS_API.Utils.BankAccount.TryCompose(dto.EntryFee, dto.BankName, dto.AccountNumber, dto.AccountName, out var bankInfo);
-            if (error is not null) throw new ArgumentException(error);
+            if (error is not null) throw new BadRequestException(error);
             // BR-TOUR-08: cơ cấu giải thưởng tối đa 20.000 ký tự, như trang Sửa thông tin giải.
-            if ((dto.PrizePoolDescription ?? "").Trim().Length > 20000) throw new ArgumentException("Cơ cấu giải thưởng tối đa 20000 ký tự.");
+            if ((dto.PrizePoolDescription ?? "").Trim().Length > 20000) throw new BadRequestException("Cơ cấu giải thưởng tối đa 20000 ký tự.");
 
             tournament.EntryFee = dto.EntryFee;
             tournament.BankAccountInfo = bankInfo;
@@ -324,7 +325,7 @@ namespace ETOMS_API.Services.Impl
         {
             var tournament = await _context.Tournaments.FindAsync(tournamentId);
             if (tournament == null || tournament.Status != "DRAFT")
-                throw new InvalidOperationException("Giải đấu không tồn tại hoặc đã được công bố.");
+                throw new ConflictException("Giải đấu không tồn tại hoặc đã được công bố.");
 
             tournament.RequireIdentityDocument = dto.RequireStudentCard;
             tournament.RequirePaymentProof = dto.RequirePaymentBill && tournament.EntryFee > 0;   // giải miễn phí không có biên lai để nộp
@@ -339,7 +340,7 @@ namespace ETOMS_API.Services.Impl
         {
             var tournament = await _context.Tournaments.FindAsync(tournamentId);
             if (tournament == null || tournament.Status != "DRAFT")
-                throw new InvalidOperationException("Giải đấu không tồn tại hoặc đã được công bố.");
+                throw new ConflictException("Giải đấu không tồn tại hoặc đã được công bố.");
 
             tournament.RequireIdentityDocument = dto.RequireStudentCard;
             tournament.RequirePaymentProof = dto.RequirePaymentBill && tournament.EntryFee > 0;   // giải miễn phí không có biên lai để nộp

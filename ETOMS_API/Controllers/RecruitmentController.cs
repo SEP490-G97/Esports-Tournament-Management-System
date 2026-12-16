@@ -1,6 +1,5 @@
 ﻿using ETOMS_API.DTOs.Recruitment;
 using ETOMS_API.Services.Interface;
-using ETOMS_API.Utils;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -32,30 +31,16 @@ namespace ETOMS_API.Controllers
         public async Task<IActionResult> CreateLFP([FromBody] CreateLFPPostDto dto)
         {
             if (!TryGetAccountId(out var accountId)) return Unauthorized();
-            try
-            {
-                int postId = await _recruitmentService.CreateLFPPostAsync(accountId, dto);
-                return CreatedAtAction(nameof(CreateLFP), new { id = postId }, new { Message = "Đăng tin LFP thành công", PostId = postId });
-            }
-            catch (Exception ex)
-            {
-                return BadRequest(new { Message = UserErrorMessage.From(ex) });
-            }
+            int postId = await _recruitmentService.CreateLFPPostAsync(accountId, dto);
+            return CreatedAtAction(nameof(CreateLFP), new { id = postId }, new { Message = "Đăng tin LFP thành công", PostId = postId });
         }
 
         [HttpPost("lft")]
         public async Task<IActionResult> CreateLFT([FromBody] CreateLFTPostDto dto)
         {
             if (!TryGetAccountId(out var accountId)) return Unauthorized();
-            try
-            {
-                int postId = await _recruitmentService.CreateLFTPostAsync(accountId, dto);
-                return CreatedAtAction(nameof(CreateLFT), new { id = postId }, new { Message = "Đăng tin LFT thành công", PostId = postId });
-            }
-            catch (Exception ex)
-            {
-                return BadRequest(new { Message = UserErrorMessage.From(ex) });
-            }
+            int postId = await _recruitmentService.CreateLFTPostAsync(accountId, dto);
+            return CreatedAtAction(nameof(CreateLFT), new { id = postId }, new { Message = "Đăng tin LFT thành công", PostId = postId });
         }
 
         [HttpGet("board")]
@@ -70,30 +55,16 @@ namespace ETOMS_API.Controllers
         public async Task<IActionResult> Apply([FromBody] ApplyLFPPostDto dto)
         {
             if (!TryGetAccountId(out var accountId)) return Unauthorized();
-            try
-            {
-                await _recruitmentService.ApplyToLFPAsync(accountId, dto);
-                return Ok(new { Message = "Gửi đơn ứng tuyển thành công." });
-            }
-            catch (Exception ex)
-            {
-                return BadRequest(new { Message = UserErrorMessage.From(ex) });
-            }
+            await _recruitmentService.ApplyToLFPAsync(accountId, dto);
+            return Ok(new { Message = "Gửi đơn ứng tuyển thành công." });
         }
 
         [HttpPost("applications/{requestId}/review")]
         public async Task<IActionResult> ReviewApplication(int requestId, [FromBody] ReviewApplicationDto dto)
         {
             if (!TryGetAccountId(out var accountId)) return Unauthorized();
-            try
-            {
-                await _recruitmentService.ReviewApplicationAsync(accountId, requestId, dto);
-                return Ok(new { Message = "Xử lý đơn ứng tuyển thành công." });
-            }
-            catch (Exception ex)
-            {
-                return BadRequest(new { Message = UserErrorMessage.From(ex) });
-            }
+            await _recruitmentService.ReviewApplicationAsync(accountId, requestId, dto);
+            return Ok(new { Message = "Xử lý đơn ứng tuyển thành công." });
         }
 
         // Đơn ứng tuyển đang chờ của tôi (Hồ sơ; trang Tìm đội ẩn nút "Ứng tuyển" với đội đã nộp).
@@ -108,30 +79,16 @@ namespace ETOMS_API.Controllers
         public async Task<IActionResult> WithdrawApplication(int teamMemberId)
         {
             if (!TryGetAccountId(out var accountId)) return Unauthorized();
-            try
-            {
-                await _recruitmentService.WithdrawApplicationAsync(accountId, teamMemberId);
-                return Ok(new { Message = "Đã rút đơn ứng tuyển." });
-            }
-            catch (Exception ex)
-            {
-                return BadRequest(new { Message = UserErrorMessage.From(ex) });
-            }
+            await _recruitmentService.WithdrawApplicationAsync(accountId, teamMemberId);
+            return Ok(new { Message = "Đã rút đơn ứng tuyển." });
         }
 
         [HttpPost("invite")]
         public async Task<IActionResult> InvitePlayer([FromBody] InviteFreeAgentDto dto)
         {
             if (!TryGetAccountId(out var accountId)) return Unauthorized();
-            try
-            {
-                await _recruitmentService.InviteFreeAgentAsync(accountId, dto);
-                return Ok(new { Message = "Đã gửi lời mời tới người chơi." });
-            }
-            catch (Exception ex)
-            {
-                return BadRequest(new { Message = UserErrorMessage.From(ex) });
-            }
+            await _recruitmentService.InviteFreeAgentAsync(accountId, dto);
+            return Ok(new { Message = "Đã gửi lời mời tới người chơi." });
         }
     }
 }

@@ -27,15 +27,8 @@ namespace ETOMS_API.Controllers
             if (!_currentUser.IsAuthenticated) return Unauthorized();
             if (!await _setupService.IsOrganizerOrAdminAsync(_currentUser.UserId!.Value))
                 return StatusCode(403, new { Message = "Chỉ Ban tổ chức/Admin được tạo giải đấu." });
-            try
-            {
-                int tournamentId = await _setupService.CreateStep1GeneralInfoAsync(_currentUser.UserId!.Value, dto);
-                return Ok(new { Message = "Khởi tạo giải đấu thành công", TournamentId = tournamentId });
-            }
-            catch (Exception ex)
-            {
-                return Fail(ex);
-            }
+            int tournamentId = await _setupService.CreateStep1GeneralInfoAsync(_currentUser.UserId!.Value, dto);
+            return Ok(new { Message = "Khởi tạo giải đấu thành công", TournamentId = tournamentId });
         }
 
         // Quay lại bước 1 của trình tạo giải: sửa bản nháp đã có (không tạo giải mới).
@@ -44,15 +37,8 @@ namespace ETOMS_API.Controllers
         {
             var denied = await CheckCanManageAsync(id);
             if (denied is not null) return denied;
-            try
-            {
-                await _setupService.UpdateStep1GeneralInfoAsync(id, _currentUser.UserId!.Value, dto);
-                return Ok(new { Message = "Đã cập nhật thông tin giải.", TournamentId = id });
-            }
-            catch (Exception ex)
-            {
-                return Fail(ex);
-            }
+            await _setupService.UpdateStep1GeneralInfoAsync(id, _currentUser.UserId!.Value, dto);
+            return Ok(new { Message = "Đã cập nhật thông tin giải.", TournamentId = id });
         }
 
         // Đơn vị tổ chức hiển thị cố định trên bước 1: tên tài khoản + đơn vị tổ chức đã duyệt tài khoản phụ trách.
@@ -79,15 +65,8 @@ namespace ETOMS_API.Controllers
         {
             var denied = await CheckCanManageAsync(id);
             if (denied is not null) return denied;
-            try
-            {
-                await _setupService.UpdateStep2TimelineAsync(id, dto);
-                return Ok(new { Message = "Cập nhật timeline và quy mô thành công." });
-            }
-            catch (Exception ex)
-            {
-                return Fail(ex);
-            }
+            await _setupService.UpdateStep2TimelineAsync(id, dto);
+            return Ok(new { Message = "Cập nhật timeline và quy mô thành công." });
         }
 
         // TOUR-05: các vòng knockout của giải + BO hiện tại để bước 3 hiện ô chọn cho từng vòng.
@@ -96,14 +75,7 @@ namespace ETOMS_API.Controllers
         {
             var denied = await CheckCanManageAsync(id);
             if (denied is not null) return denied;
-            try
-            {
-                return Ok(await _setupService.GetStep3BoConfigAsync(id));
-            }
-            catch (KeyNotFoundException ex)
-            {
-                return NotFound(new { Message = ex.Message });
-            }
+            return Ok(await _setupService.GetStep3BoConfigAsync(id));
         }
 
         // TOUR-05: Step 3 BO Config — chỉ người đã tạo giải hoặc Admin.
@@ -112,15 +84,8 @@ namespace ETOMS_API.Controllers
         {
             var denied = await CheckCanManageAsync(id);
             if (denied is not null) return denied;
-            try
-            {
-                await _setupService.UpdateStep3BoConfigAsync(id, dto);
-                return Ok(new { Message = "Cập nhật cấu hình Best-of thành công." });
-            }
-            catch (Exception ex)
-            {
-                return Fail(ex);
-            }
+            await _setupService.UpdateStep3BoConfigAsync(id, dto);
+            return Ok(new { Message = "Cập nhật cấu hình Best-of thành công." });
         }
 
         // TOUR-06: Step 4 Finance — chỉ người đã tạo giải hoặc Admin.
@@ -129,15 +94,8 @@ namespace ETOMS_API.Controllers
         {
             var denied = await CheckCanManageAsync(id);
             if (denied is not null) return denied;
-            try
-            {
-                await _setupService.UpdateStep4FinanceAsync(id, dto);
-                return Ok(new { Message = "Cập nhật thông tin lệ phí và giải thưởng thành công." });
-            }
-            catch (Exception ex)
-            {
-                return Fail(ex);
-            }
+            await _setupService.UpdateStep4FinanceAsync(id, dto);
+            return Ok(new { Message = "Cập nhật thông tin lệ phí và giải thưởng thành công." });
         }
 
         // Bước 6: lưu yêu cầu hồ sơ, giải vẫn ở trạng thái Bản nháp — chỉ người đã tạo giải hoặc Admin.
@@ -146,15 +104,8 @@ namespace ETOMS_API.Controllers
         {
             var denied = await CheckCanManageAsync(id);
             if (denied is not null) return denied;
-            try
-            {
-                await _setupService.SaveStep6RequirementsAsync(id, dto);
-                return Ok(new { Message = "Đã lưu giải ở trạng thái Bản nháp. Kiểm tra lại thông tin rồi xuất bản khi sẵn sàng." });
-            }
-            catch (Exception ex)
-            {
-                return Fail(ex);
-            }
+            await _setupService.SaveStep6RequirementsAsync(id, dto);
+            return Ok(new { Message = "Đã lưu giải ở trạng thái Bản nháp. Kiểm tra lại thông tin rồi xuất bản khi sẵn sàng." });
         }
 
         // TOUR-07 (bản cũ, giao diện không còn gọi): lưu yêu cầu hồ sơ và công bố ngay — chỉ người đã tạo giải hoặc Admin.
@@ -163,24 +114,9 @@ namespace ETOMS_API.Controllers
         {
             var denied = await CheckCanManageAsync(id);
             if (denied is not null) return denied;
-            try
-            {
-                await _setupService.FinalizeStep5PublishAsync(id, dto);
-                return Ok(new { Message = "Công bố giải đấu thành công." });
-            }
-            catch (Exception ex)
-            {
-                return Fail(ex);
-            }
+            await _setupService.FinalizeStep5PublishAsync(id, dto);
+            return Ok(new { Message = "Công bố giải đấu thành công." });
         }
-
-        // Lỗi nghiệp vụ (ArgumentException...) đã có thông báo tiếng Việt; lỗi ràng buộc DB thì
-        // thông báo của provider là tiếng Anh — không đưa thẳng ra giao diện.
-        private IActionResult Fail(Exception ex) => BadRequest(new
-        {
-            Message = Utils.UserErrorMessage.From(ex,
-                "Không lưu được giải đấu: dữ liệu chưa hợp lệ (kiểm tra lại số đội, mốc thời gian, cấu hình vòng bảng).")
-        });
 
         // Ảnh bìa giải: tệp tải lên (file) hoặc liên kết (url, kể cả link trang Google Ảnh). Dùng ở bước 1 trình tạo
         // giải và trang Sửa thông tin. Giải đã kết thúc/hủy thì không đổi.
