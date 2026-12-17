@@ -1,7 +1,8 @@
 (function () {
     function renderTicker(events) {
         var root = document.getElementById('ticker-root');
-        if (!events || !events.length) { root.innerHTML = ''; return; }
+        root.hidden = !events || !events.length;   // không có sự kiện: bỏ luôn chỗ giữ sẵn (CSS) của dải chữ chạy
+        if (root.hidden) { root.innerHTML = ''; return; }
         var innerRepeat = Math.max(1, Math.ceil(8.0 / events.length));
         var items = '';
         // Mỗi mục là một liên kết: "ĐĂNG KÝ" -> trang đăng ký của đúng giải đó, còn lại -> trang giải.
@@ -76,70 +77,66 @@
         } else { revealTargets.forEach(function (el) { el.classList.add('in'); }); }
     }
 
-    // Khung đầu trang: ảnh nền chạy luân phiên 6 giây/ảnh, rồng 3D bay phía trên. Có banner sự kiện / quà tặng đang chạy
-    // (Admin đăng ở /admin/ads.html) thì ảnh banner thay cho 3 ảnh nền mặc định. Không có thẻ chú thích đè lên nội dung
-    // (góp ý 28/11: che trang chủ; tin bài đã có ở trang Tin tức) — tên banner chỉ hiện khi rê chuột vào chấm chuyển ảnh.
-    var heroState = { root: null, slides: [], dots: [], current: 0, timer: null };
+    // Khung đầu trang: các nền đấu trường (ảnh nằm trong CSS: .hs-1..10, có bản riêng cho điện thoại) chuyển mờ dần 8 giây/nền.
+    // 17/12: banner Admin không còn làm nền (ảnh chụp sự kiện có khán giả, chữ làm rối khung đầu) — banner đang chạy hiện trong dải
+    // "Sự kiện" ngay trên khung đầu, bấm vào mở trang sự kiện có ảnh đầy đủ.
+    var heroState = { root: null, slides: [], dots: [], current: 0, timer: null, req: 0 };
 
-    function heroLoadLazy() {
-        heroState.slides.forEach(function (s) { if (s.dataset.bg) { s.style.backgroundImage = 'url("' + s.dataset.bg.replace(/"/g, '%22') + '")'; delete s.dataset.bg; } });
+    // Tải + giải mã xong ảnh rồi mới đổi: ảnh không "bật" ra giữa lúc chuyển cảnh. Lớp .on mới gắn ảnh nền, nên nền 2, 3 chỉ tải khi sắp dùng.
+    function heroReady(s) {
+        s.classList.add('on');
+        var m = /url\("?([^")]+)"?\)/.exec(getComputedStyle(s).backgroundImage);
+        if (!m) return Promise.resolve();
+        var im = new Image();
+        im.src = m[1];
+        return (im.decode ? im.decode() : new Promise(function (ok) { im.onload = im.onerror = ok; })).catch(function () { });
     }
     function heroShow(i) {
         var n = heroState.slides.length;
         if (!n) return;
-        heroLoadLazy();
-        heroState.current = (i + n) % n;
-        heroState.slides.forEach(function (s, idx) { s.classList.toggle('active', idx === heroState.current); });
-        heroState.dots.forEach(function (d, idx) { d.classList.toggle('active', idx === heroState.current); d.setAttribute('aria-current', idx === heroState.current ? 'true' : 'false'); });
+        var next = (i + n) % n, req = ++heroState.req;
+        if (next === heroState.current) return;
+        heroReady(heroState.slides[next]).then(function () {
+            if (req !== heroState.req) return;   // đã chọn ảnh khác trong lúc chờ tải
+            var prev = heroState.current;
+            heroState.current = next;
+            // Ảnh cũ giữ nguyên bên dưới, ảnh mới hiện dần lên trên → không có lúc nào bị tối / chớp.
+            heroState.slides.forEach(function (s, idx) { s.classList.toggle('prev', idx === prev); s.classList.toggle('active', idx === next); });
+            heroState.root.classList.toggle('own-trophy', heroState.slides[next].hasAttribute('data-own-trophy'));
+            heroState.dots.forEach(function (d, idx) { d.classList.toggle('active', idx === next); d.setAttribute('aria-current', idx === next ? 'true' : 'false'); });
+            if (n > 1) heroReady(heroState.slides[(next + 1) % n]);
+        });
     }
     function heroStop() { if (heroState.timer) { clearInterval(heroState.timer); heroState.timer = null; } }
     function heroStart() {
         heroStop();
-        if (heroState.slides.length > 1) heroState.timer = setInterval(function () { heroShow(heroState.current + 1); }, 6000);
-    }
-    function heroBind() {
-        var root = heroState.root;
-        heroState.slides = Array.prototype.slice.call(root.querySelectorAll('.hero-slide'));
-        heroState.dots = Array.prototype.slice.call(root.querySelectorAll('.hero-dots button'));
-        heroState.dots.forEach(function (d) { d.addEventListener('click', function () { heroShow(parseInt(d.dataset.slide, 10)); heroStart(); }); });
-        heroShow(0);
-        heroStart();
+        if (heroState.slides.length > 1 && !reduceMotion) heroState.timer = setInterval(function () { if (!document.hidden) heroShow(heroState.current + 1); }, 8000);
     }
 
     function wireHeroCarousel() {
         heroState.root = document.getElementById('heroCarousel');
         if (!heroState.root) return;
-        // Ảnh nền sau ảnh đầu chỉ tải khi trang đã hiện xong (trước đây cả 3 ảnh nặng tải cùng lúc khi mở trang).
-        if (document.readyState === 'complete') setTimeout(heroLoadLazy, 1500); else window.addEventListener('load', function () { setTimeout(heroLoadLazy, 1500); });
+        heroState.slides = Array.prototype.slice.call(heroState.root.querySelectorAll('.hero-slide'));
+        heroState.dots = Array.prototype.slice.call(heroState.root.querySelectorAll('.hero-dots button'));
+        heroState.dots.forEach(function (d) { d.addEventListener('click', function () { heroShow(parseInt(d.dataset.slide, 10)); heroStart(); }); });
         heroState.root.addEventListener('mouseenter', heroStop);
         heroState.root.addEventListener('mouseleave', heroStart);
-        heroBind();
+        // Nền kế tiếp tải sau khi trang đã hiện xong
+        var warm = function () { setTimeout(function () { if (heroState.slides[1]) heroReady(heroState.slides[1]); }, 1500); };
+        if (document.readyState === 'complete') warm(); else window.addEventListener('load', warm);
+        heroStart();
     }
 
-    // Banner đang chạy (tối đa 6) thành các ảnh của khung đầu. Lỗi hoặc không có banner thì giữ ảnh nền mặc định.
-    async function loadHeroBanners() {
-        if (!heroState.root) return;
+    // Banner sự kiện / quà tặng đang chạy (Admin đăng ở /admin/ads.html): đứng đầu dải "Sự kiện".
+    var tickerBanners = [], tickerEvents = null;
+    function showTicker(events) { tickerEvents = events || []; renderTicker(tickerBanners.concat(tickerEvents)); }
+    async function loadBanners() {
         var list;
         try { list = await Api.get('/api/home/banners'); } catch (e) { return; }
-        list = (list || []).filter(function (b) { return Ui.safeUrl(b.imageUrl); }).slice(0, 6);
-        if (!list.length) return;
-        var root = heroState.root;
-        heroStop();
-        root.querySelectorAll('.hero-slide').forEach(function (s) { s.remove(); });
-        var scrim = root.querySelector('.hero-scrim');
-        list.forEach(function (b, idx) {
-            var s = document.createElement('div');
-            s.className = 'hero-slide is-banner';
-            s.dataset.bg = Ui.safeUrl(b.imageUrl);
-            root.insertBefore(s, scrim);
-            if (idx === 0) { s.style.backgroundImage = 'url("' + s.dataset.bg.replace(/"/g, '%22') + '")'; delete s.dataset.bg; }
+        tickerBanners = (list || []).slice(0, 6).map(function (b) {
+            return { kind: 'EVENT', label: b.bannerType === 'GIVEAWAY' ? 'QUÀ TẶNG' : 'NỔI BẬT', text: b.title, url: '/events/index.html?id=' + Number(b.systemBannerId) };
         });
-        var dots = root.querySelector('.hero-dots');
-        dots.innerHTML = list.map(function (b, idx) {
-            return '<button type="button" data-slide="' + idx + '" aria-label="' + Ui.escapeHtml(b.title) + '" title="' + Ui.escapeHtml(b.title) + '"></button>';
-        }).join('');
-        dots.hidden = list.length < 2;
-        heroBind();
+        if (tickerEvents) showTicker(tickerEvents);
     }
 
     // Thẻ giải ở trang chủ KHÔNG có nút "Đăng ký cho đội" (góp ý nhóm 18/11): bấm thẻ để vào trang giải,
@@ -324,7 +321,8 @@
             ['mouseenter', 'focusin'].forEach(function (ev) { box.addEventListener(ev, function () { spotHold = true; }); });
             ['mouseleave', 'focusout'].forEach(function (ev) { box.addEventListener(ev, function () { spotHold = false; }); });
         }
-        showSpot(box.hidden);
+        showSpot(box.hidden || box.classList.contains('is-loading'));
+        box.classList.remove('is-loading'); box.removeAttribute('aria-busy');
         if (spotRotate) { clearInterval(spotRotate); spotRotate = null; }
         if (spotList.length > 1 && !reduceMotion) spotRotate = setInterval(function () {
             if (spotHold || document.hidden) return;
@@ -347,6 +345,14 @@
                 return '<button type="button" role="tab" data-spot="' + i + '" class="' + (i === spotIdx ? 'active' : '') + '" aria-selected="' + (i === spotIdx) +
                     '" aria-label="Giải ' + (i + 1) + ': ' + esc(s.name) + '"></button>';
             }).join('') + '</div>' : '';
+        // Chuyển giải: nội dung cũ thành lớp phủ mờ dần trên nội dung mới. Chiều cao thẻ cố định (CSS) nên trang không bị đẩy lên xuống.
+        var ghost = null;
+        if (!firstShow && auto !== undefined && !reduceMotion) {
+            box.querySelectorAll('.hx-spot-ghost').forEach(function (g) { g.remove(); });
+            ghost = document.createElement('div');
+            ghost.className = 'hx-spot-ghost'; ghost.setAttribute('aria-hidden', 'true'); ghost.inert = true;
+            while (box.firstChild) ghost.appendChild(box.firstChild);
+        }
         box.innerHTML =
             (cover ? '<div class="hx-spot-cover" style="background-image:url(\'' + esc(cover).replace(/'/g, '%27') + '\')">'
                 : '<div class="hx-spot-cover is-fallback">' + (gl ? '<img class="hx-spot-fb" src="' + esc(gl) + '" alt="">' : '<img class="hx-spot-fb" src="/images/logo-etoms.svg" alt="">')) +
@@ -367,15 +373,8 @@
             '</div>';
         box.hidden = false;
         document.getElementById('heroCarousel').classList.add('has-spot');
-        if (window.gsap && !reduceMotion) {
-            if (firstShow) {
-                // lần đầu hiện: thẻ trượt nhẹ vào từ phải, các ô đếm ngược hiện lần lượt
-                gsap.from(box, { opacity: 0, x: 28, duration: 0.7, ease: 'power3.out', clearProps: 'opacity,transform' });
-                gsap.from(box.querySelectorAll('.hx-cd > div'), { opacity: 0, y: 12, duration: 0.45, stagger: 0.07, delay: 0.25, ease: 'power2.out', clearProps: 'opacity,transform' });
-            } else if (auto !== undefined) {
-                gsap.from(box.querySelectorAll('.hx-spot-cover, .hx-spot-body > *'), { opacity: 0, y: 8, duration: 0.4, stagger: 0.03, ease: 'power2.out', clearProps: 'opacity,transform' });
-            }
-        }
+        if (firstShow && window.gsap && !reduceMotion)
+            gsap.from(box.querySelectorAll('.hx-spot-cover, .hx-spot-body > *'), { opacity: 0, duration: 0.45, stagger: 0.04, ease: 'power2.out', clearProps: 'opacity' });
         var target = Ui.parseUtc(t.startAt).getTime();
         var cells = box.querySelectorAll('[data-cd]');
         function tick() {
@@ -386,6 +385,12 @@
         }
         tick();
         cdTimer = setInterval(tick, 1000);
+        if (ghost) {
+            box.appendChild(ghost);
+            ghost.getBoundingClientRect();   // chốt trạng thái đầu để hiệu ứng mờ dần chạy
+            ghost.classList.add('out');
+            setTimeout(function () { ghost.remove(); }, 700);
+        }
     }
 
     // Cột trái: giải đang mở đăng ký, khai mạc sớm nhất lên trước.
@@ -643,7 +648,7 @@
     async function refreshSummary() {
         var summary;
         try { summary = await Api.get('/api/home/summary'); } catch (e) { return; }
-        renderTicker(summary.events);
+        showTicker(summary.events);
         [['stat-tournaments', summary.stats.tournaments], ['stat-teams', summary.stats.teams],
             ['stat-players', summary.stats.players], ['stat-games', summary.stats.games]].forEach(function (s) {
             var el = document.getElementById(s[0]);
@@ -657,6 +662,7 @@
         renderSponsors(summary.sponsors);
         renderLive(summary.liveNow);
         renderRankTabs(summary.games);
+        loadBanners();
         loadNews();
         loadTournamentPanels();
         loadMatchPanels();
@@ -664,7 +670,7 @@
 
     document.addEventListener('DOMContentLoaded', async function () {
         wireHeroCarousel();
-        loadHeroBanners();   // không chờ: banner chậm cũng không giữ trang chủ
+        loadBanners();   // không chờ: banner chậm cũng không giữ trang chủ
         loadTournamentPanels();   // khung đầu (giải sắp khởi tranh) + cột trái — chạy song song với tóm tắt trang chủ
         loadMatchPanels();        // cột phải: lịch thi đấu + kết quả
         var rankTabs = document.getElementById('rank-games');
@@ -674,7 +680,7 @@
         });
         try {
             var summary = await Api.get('/api/home/summary');
-            renderTicker(summary.events);
+            showTicker(summary.events);
             setStat('stat-tournaments', summary.stats.tournaments);
             setStat('stat-teams', summary.stats.teams);
             setStat('stat-players', summary.stats.players);

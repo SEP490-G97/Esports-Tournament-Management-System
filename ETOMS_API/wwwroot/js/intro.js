@@ -27,7 +27,7 @@
     setTimeout(function () { done('data'); }, 2500);
     var himg = new Image();
     himg.onload = himg.onerror = function () { done('hero'); };
-    himg.src = '/images/hero.jpg';
+    himg.src = window.innerWidth < 700 ? "/images/hero-arena-1-m.webp?v=1" : "/images/hero-arena-1.webp?v=1";
     // Khung số liệu nằm phía dưới trong trang: chờ trình duyệt dựng tới rồi theo dõi lúc số liệu thật được ghi vào
     var poll = setInterval(function () {
         var stats = document.getElementById('hero-stats');
