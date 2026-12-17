@@ -31,7 +31,6 @@ Thumbs.db
 # Ghi chú cá nhân / hướng dẫn demo — chỉ để local, không commit
 DEMO_GUIDE_LOCAL.md
 
-ETOMS_API.Tests/
 
 # Tệp người dùng tải lên: KHÔNG đưa vào git — bản chung nằm trong DB (Attachment.Content, Utils/SharedFiles.cs).
 # Chỉ giữ tệp mẫu của dữ liệu demo (uploads/demo).
