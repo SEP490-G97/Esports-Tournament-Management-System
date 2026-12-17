@@ -110,7 +110,7 @@
                 var rightSide = g.live && g.byTeamA !== g.byTeamB ? (g.byTeamA === g.live ? 'A' : g.byTeamB === g.live ? 'B' : null) : null;
                 var st = g.agreed ? '<span class="badge badge-active">Khớp</span>'
                     : g.byTeamA && g.byTeamA === g.byTeamB ? '<span class="badge badge-danger">Lệch trọng tài</span>'
-                    : rightSide ? '<span class="badge badge-danger" title="Đội khai đúng theo trọng tài">Lệch · ' + Ui.escapeHtml(sideName(rightSide)) + ' khớp trọng tài</span>'
+                    : rightSide ? '<span class="badge badge-danger">Lệch</span><small class="dp-game-why"><b>' + Ui.escapeHtml(sideName(rightSide)) + '</b> khớp trọng tài</small>'
                     : '<span class="badge badge-danger">Lệch</span>';
                 return '<div class="dp-game' + (g.agreed ? '' : ' is-diff') + '"><span class="dp-game-no">Ván ' + g.gameNo + '</span>' +
                     '<span data-k="' + Ui.escapeHtml(d.teamAName) + ' khai">' + chip(g.byTeamA) + '</span>' +
