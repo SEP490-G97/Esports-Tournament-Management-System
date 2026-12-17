@@ -10,8 +10,10 @@
     <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/lib/tabler/css/tabler.min.css" />
     <link rel="stylesheet" href="/lib/tabler-icons/tabler-icons.min.css" />
+    <link rel="preload" as="image" href="/images/hero-arena-1.webp?v=1" media="(min-width: 700px)">
+    <link rel="preload" as="image" href="/images/hero-arena-1-m.webp?v=1" media="(max-width: 699.98px)">
     <link rel="stylesheet" href="/css/site.css?v=rt-20261204c" />
-    <link rel="stylesheet" href="/css/etoms-ui.css?v=ui3-20261214d" />
+    <link rel="stylesheet" href="/css/etoms-ui.css?v=ui3-20261217h" />
     <script>
         // Màn mở đầu (js/intro.js + js/intro3d.js): lần đầu trong phiên hoặc ?intro=1; bỏ qua khi "giảm chuyển động" hoặc trình duyệt tự động.
         (function () {
@@ -37,27 +39,44 @@
         </div>
         <button type="button" class="ei-skip">Bỏ qua <i class="ti ti-player-track-next" aria-hidden="true"></i></button>
     </div>
-    <script src="/js/intro.js?v=ei-20261213f"></script>
+    <script src="/js/intro.js?v=ei-20261217c"></script>
     <div id="site-header"></div>
 
     <main class="container-etoms home-page">
         <div id="ticker-root"></div>
 
         <section class="fullbleed hero" id="heroCarousel">
-            <div class="hero-slide active" style="background-image:url('/images/hero.jpg')"></div>
-            <div class="hero-slide" data-bg="/images/hero2.jpg"></div>
-            <div class="hero-slide" data-bg="/images/hero3.jpg"></div>
+            <!-- Nền: 3 đấu trường tự dựng (images/hero-arena-1..3) xen 7 ảnh nhóm chọn (images/hero-photo-1..7); ảnh có sẵn cúp (data-own-trophy) thì cúp 3D ẩn đi, chuyển mờ dần phủ toàn chiều rộng (home.js). -->
+            <div class="hero-bg" aria-hidden="true">
+                <div class="hero-slide hs-1 on active"></div>
+                <div class="hero-slide hs-4"></div>
+                <div class="hero-slide hs-5"></div>
+                <div class="hero-slide hs-2"></div>
+                <div class="hero-slide hs-6"></div>
+                <div class="hero-slide hs-7" data-own-trophy></div>
+                <div class="hero-slide hs-3"></div>
+                <div class="hero-slide hs-8"></div>
+                <div class="hero-slide hs-9"></div>
+                <div class="hero-slide hs-10"></div>
+            </div>
             <div class="hero-scrim"></div>
-            <!-- Đấu trường vô địch 3D + rồng bay (home-hero3d.js): cúp, bệ, đèn sân khấu, nhánh đấu mờ, rồng nạp sau lúc trình duyệt rảnh. Không có WebGL hoặc bật "giảm chuyển động" thì canvas để trống. -->
-            <canvas id="hero-3d" aria-hidden="true" data-model="/models/dragon.glb" data-forward="z" data-size="5"></canvas>
+            <!-- Cúp, bệ, nhánh đấu hologram và rồng (home-hero3d.js). Không có WebGL thì canvas để trống; bật "giảm chuyển động" thì chỉ vẽ một khung tĩnh. -->
+            <canvas id="hero-3d" aria-hidden="true" data-model="/models/dragon.glb" data-forward="z" data-size="4.6"></canvas>
             <div class="hero-dots">
-                <button type="button" class="active" data-slide="0" aria-label="Ảnh 1"></button>
-                <button type="button" data-slide="1" aria-label="Ảnh 2"></button>
-                <button type="button" data-slide="2" aria-label="Ảnh 3"></button>
+                <button type="button" class="active" data-slide="0" aria-label="Nền 1" aria-current="true"></button>
+                <button type="button" data-slide="1" aria-label="Nền 2"></button>
+                <button type="button" data-slide="2" aria-label="Nền 3"></button>
+                <button type="button" data-slide="3" aria-label="Nền 4"></button>
+                <button type="button" data-slide="4" aria-label="Nền 5"></button>
+                <button type="button" data-slide="5" aria-label="Nền 6"></button>
+                <button type="button" data-slide="6" aria-label="Nền 7"></button>
+                <button type="button" data-slide="7" aria-label="Nền 8"></button>
+                <button type="button" data-slide="8" aria-label="Nền 9"></button>
+                <button type="button" data-slide="9" aria-label="Nền 10"></button>
             </div>
             <div class="wrap hero-inner hx-grid">
                 <div class="hero-text">
-                    <h1 class="hero-title">Tổ chức &amp; chinh phục <span class="grad">giải đấu E-Sports</span> của bạn</h1>
+                    <h1 class="hero-title">Tổ chức &amp; chinh phục <span class="grad">giải đấu <span class="text-nowrap">E-Sports</span></span> của bạn</h1>
                     <p>Đăng ký đội, vận hành nhánh đấu, báo cáo kết quả minh bạch và theo dõi bảng xếp hạng — tất cả trong một nền tảng duy nhất.</p>
                     <div class="hx-stats" id="hero-stats">
                         <div class="stat-tile"><div class="n stat-loading" id="stat-tournaments">—</div><div class="l">Giải đấu</div></div>
@@ -66,10 +85,22 @@
                         <div class="stat-tile"><div class="n stat-loading" id="stat-games">—</div><div class="l">Tựa game</div></div>
                     </div>
                 </div>
-                <!-- Giải sắp khởi tranh gần nhất + đếm ngược (dữ liệu /api/tournaments). Không có giải phù hợp thì ẩn. -->
-                <aside class="hx-spot" id="hero-spot" aria-label="Giải sắp khởi tranh" hidden></aside>
+                <!-- Chỗ của cúp 3D: để trống cho cảnh vẽ ở canvas (màn rộng là cột giữa, màn hẹp là một khoảng giữa chữ và thẻ giải). -->
+                <div class="hx-stage" id="hero-stage"></div>
+                <!-- Giải sắp khởi tranh gần nhất + đếm ngược (dữ liệu /api/tournaments). Khung chờ giữ sẵn đúng chiều cao để trang không bị đẩy. Không có giải phù hợp thì ẩn. -->
+                <aside class="hx-spot is-loading" id="hero-spot" aria-label="Giải sắp khởi tranh" aria-busy="true">
+                    <div class="hx-spot-cover is-fallback"></div>
+                    <div class="hx-spot-body">
+                        <div class="hx-spot-k">&nbsp;</div><h2 class="hx-spot-name">&nbsp;</h2><div class="hx-spot-org">&nbsp;</div>
+                        <div class="hx-cd"><div><b>--</b><span>ngày</span></div><div><b>--</b><span>giờ</span></div><div><b>--</b><span>phút</span></div><div><b>--</b><span>giây</span></div></div>
+                        <div class="hx-cd-at">&nbsp;</div>
+                        <dl class="hx-spot-meta"><div><dt>Số đội</dt><dd>&nbsp;</dd></div><div><dt>Lệ phí</dt><dd>&nbsp;</dd></div><div><dt>Giải thưởng</dt><dd>&nbsp;</dd></div></dl>
+                        <span class="btn btn-primary w-100" aria-hidden="true">&nbsp;</span>
+                    </div>
+                </aside>
             </div>
         </section>
+        <script src="/js/pages/home-stage.js?v=20261217b"></script>
 
         <div class="home-arena">
             <aside class="ha-col ha-left" aria-label="Bộ môn, xếp hạng, đăng ký và nhà tài trợ">
@@ -219,11 +250,11 @@
     <script src="/lib/gsap/ScrollTrigger.min.js"></script>
     <script src="/js/layout.js?v=ui3-20261213c"></script>
     <script src="/js/motion.js?v=ui3-20261213b"></script>
-    <script src="/js/pages/home.js?v=ui3-20261214c" defer></script>
+    <script src="/js/pages/home.js?v=ui3-20261217h" defer></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/DRACOLoader.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js" defer></script>
-    <script src="/js/pages/home-hero3d.js?v=arena-20261214c" defer></script>
+    <script src="/js/pages/home-hero3d.js?v=arena-20261217e" defer></script>
     <script src="/js/intro3d.js?v=ei-20261213f" defer></script>
 </body>
 </html>

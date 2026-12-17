@@ -595,7 +595,6 @@ html:has(main.home-page) .etoms-nav .inner, html:has(main.news-page) .etoms-nav 
 @media (min-width: 1100px) { .hx-grid { grid-template-columns: minmax(0, 1fr) 400px; gap: 56px; } }
 .home-page .hero-3d-on .hero-inner { min-height: 0; }
 @media (min-width: 992px) { .home-page .hero-3d-on .hero-inner, .home-page .hero-inner { padding-top: 72px; padding-bottom: 88px; } }
-.home-page .hero-text h1 { font-size: clamp(2.2rem, 1.3rem + 2.4vw, 3.4rem); max-width: 19ch; }
 .home-page .hero-text p { max-width: 560px; }
 .hx-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; max-width: 640px; margin-top: 30px; }
 .hx-stats .stat-tile { padding: 14px 12px; border-radius: 12px; text-align: left; }
@@ -1167,15 +1166,12 @@ html.intro-on #etoms-intro {
 .ei.ei-out { pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { html.intro-on #etoms-intro { display: none; } html.intro-on, html.intro-on body { overflow: auto; } }
 
-/* Hero đấu trường: ảnh nền lùi sâu hơn để sân khấu 3D nổi lên */
-.hero-3d-on .hero-slide { filter: saturate(.7) brightness(.5); }
-
 /* ----- Khối kêu gọi cuối trang chủ ----- */
 .pf-cta { padding: 0; margin-top: 8px; }
 .pf-cta-box { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 28px; flex-wrap: wrap;
   padding: clamp(28px, 4vw, 48px) clamp(24px, 4vw, 56px); border-radius: 20px; overflow: hidden; isolation: isolate;
   border: 1px solid rgba(66,217,245,.35); color: #f5f7fa;
-  background: linear-gradient(100deg, rgba(8,13,25,.94) 0%, rgba(8,13,25,.78) 55%, rgba(8,13,25,.55) 100%), url('/images/hero2.jpg') center 30% / cover;
+  background: linear-gradient(100deg, rgba(8,13,25,.94) 0%, rgba(8,13,25,.78) 55%, rgba(8,13,25,.55) 100%), url('/images/hero-arena-2.webp?v=1') center 30% / cover;
   box-shadow: 0 0 0 1px rgba(66,217,245,.08), 0 18px 60px -20px rgba(52,120,246,.55), inset 0 0 60px rgba(66,217,245,.08); }
 .pf-cta-box::after { content: ""; position: absolute; inset: auto -10% -60% -10%; height: 120%; z-index: -1; pointer-events: none;
   background: radial-gradient(50% 50% at 50% 0%, rgba(66,217,245,.22), transparent 70%); }
@@ -1510,7 +1506,6 @@ html.has-motion .nav-bell-menu.show { animation: nb-in .22s var(--ease-out, ease
 /* Cảnh 3D hero dựng lúc rảnh: hiện dần thay vì bật ngay */
 #hero-3d { opacity: 0; transition: opacity .9s ease; }
 .hero-3d-on #hero-3d { opacity: 1; }
-.hero-slide { transition: opacity 1.4s ease, filter .9s ease; }
 @media (prefers-reduced-motion: reduce) { #hero-3d, .hero-slide { transition: none; } }
 
 /* Góp ý 12/12: bỏ bộ đếm ký tự thường trực — chỉ còn dòng báo khi đã đạt giới hạn */
@@ -1630,10 +1625,6 @@ main.auth-stage { max-width: none; width: 100%; padding: 0; margin: 0; }
 /* =====================================================================
    12/12 — HERO "ĐẤU TRƯỜNG VÔ ĐỊCH": nền lùi sâu (không tranh chữ/cúp), thẻ giải nổi khối, ảnh bìa dự phòng thống nhất
    ===================================================================== */
-.hero-3d-on .hero-slide { filter: saturate(.45) brightness(.27) contrast(1.05); }
-.hero-3d-on .hero-scrim {
-  background: radial-gradient(60% 75% at 50% 62%, rgba(10,30,70,0) 0%, rgba(5,9,18,.35) 60%, rgba(5,9,18,.7) 100%),
-              linear-gradient(90deg, rgba(5,9,18,.92) 0%, rgba(5,9,18,.55) 34%, rgba(5,9,18,.2) 60%, rgba(5,9,18,.5) 100%); }
 .hx-spot { transition: transform .3s var(--ease-out, ease), box-shadow .3s, border-color .3s; box-shadow: 0 24px 60px -28px rgba(0,0,0,.85), 0 0 0 1px rgba(66,217,245,.08); }
 .hx-spot:hover { transform: translateY(-4px); border-color: rgba(66,217,245,.45); box-shadow: 0 30px 70px -26px rgba(0,0,0,.9), 0 0 40px -18px rgba(66,217,245,.6); }
 .hx-spot-cover { transition: background-size .6s ease; background-size: 104% auto; }
@@ -1672,3 +1663,77 @@ main.auth-stage { max-width: none; width: 100%; padding: 0; margin: 0; }
 .btn-row.md-tools { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
 .btn-row.md-tools > .btn { width: 100%; min-height: 44px; white-space: normal; line-height: 1.3; text-align: center; justify-content: center; overflow-wrap: anywhere; }
 @media (max-width: 575.98px) { .btn-row.md-tools { grid-template-columns: minmax(0, 1fr); } }
+
+/* =====================================================================
+   17/12 — HERO "ĐẤU TRƯỜNG TƯƠNG LAI": chữ | cúp 3D + nhánh đấu hologram | thẻ giải, trên nền đấu trường phủ toàn chiều rộng
+   Các biến --stage-*, --bg-* do home-stage.js đặt (tâm sân khấu trong ảnh trùng chỗ của cúp). Mọi khối có chiều cao cố định:
+   đổi banner / đổi giải không làm trang xê dịch.
+   ===================================================================== */
+.hero { background: #050b18; }
+.hero-bg { position: absolute; left: var(--stage-x, 50%); top: var(--stage-y, 50%); width: var(--bg-w, 100%); height: var(--bg-h, 100%); transform: translate3d(-50%, -50%, 0); }
+.hs-1.on { background-image: url('/images/hero-arena-1.webp?v=1'); }
+.hs-2.on { background-image: url('/images/hero-arena-2.webp?v=1'); }
+.hs-3.on { background-image: url('/images/hero-arena-3.webp?v=1'); }
+.hs-4.on { background-image: url('/images/hero-photo-1.webp?v=1'); }
+.hs-5.on { background-image: url('/images/hero-photo-2.webp?v=1'); }
+.hs-6.on { background-image: url('/images/hero-photo-3.webp?v=1'); }
+.hs-7.on { background-image: url('/images/hero-photo-4.webp?v=1'); }
+.hs-8.on { background-image: url('/images/hero-photo-5.webp?v=1'); }
+.hs-9.on { background-image: url('/images/hero-photo-6.webp?v=1'); }
+.hs-10.on { background-image: url('/images/hero-photo-7.webp?v=1'); }
+/* Nền có sẵn cúp trong ảnh: ẩn cảnh 3D để không có hai chiếc cúp */
+.hero-3d-on.own-trophy #hero-3d { opacity: 0; }
+.home-page .hero .hero-slide { position: absolute; inset: 0; background-size: cover; background-position: center; filter: none; opacity: 0; z-index: 0; transition: opacity 1.4s ease; }
+.home-page .hero .hero-slide.prev { opacity: 1; z-index: 1; transition: none; }
+.home-page .hero .hero-slide.active { opacity: 1; z-index: 2; }
+html .hero .hero-scrim, html:root .hero-3d-on .hero-scrim {
+  background: linear-gradient(90deg, rgba(4,8,18,.92) 0%, rgba(4,8,18,.86) 24%, rgba(4,8,18,.5) 37%, rgba(4,8,18,.12) 46%, rgba(4,8,18,0) 54%, rgba(4,8,18,.05) 80%, rgba(4,8,18,.25) 100%); }
+@media (min-width: 1100px) {
+  .home-page .hx-grid { grid-template-columns: minmax(0, 38fr) minmax(0, 37fr) clamp(312px, 23vw, 372px); gap: 20px; }
+}
+.home-page .hero-text h1 { font-size: clamp(2rem, 1.05rem + 2.2vw, 3.3rem); max-width: 19ch; text-wrap: balance; }
+@media (min-width: 1100px) and (max-width: 1399.98px) { .hx-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 420px; } .hx-stats .stat-tile { padding: 10px 12px; } }
+.hx-stage { align-self: stretch; min-height: 1px; }
+
+/* Màn hẹp: chữ trên, rồi cúp và thẻ giải (máy tính bảng xếp cạnh nhau, điện thoại xếp dọc). Đấu trường nằm đúng dải có cúp, mờ dần hai đầu. */
+@media (max-width: 1099.98px) {
+  .home-page .hero .hero-inner { padding-top: 36px; padding-bottom: 60px; }
+  .home-page .hero-bg { -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 22%, #000 80%, transparent 100%); mask-image: linear-gradient(180deg, transparent 0%, #000 22%, #000 80%, transparent 100%); }
+  #hero-3d { inset: auto 0; top: var(--stage-top, 0); height: var(--stage-h, 100%); -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 12%, #000 90%, transparent 100%); mask-image: linear-gradient(180deg, transparent 0%, #000 12%, #000 90%, transparent 100%); }
+  html .hero .hero-scrim, html:root .hero-3d-on .hero-scrim { background: none; }
+  .hx-stage { height: min(100vw, 440px); }
+  .hero-dots { right: 0; left: 0; justify-content: center; bottom: 20px; }
+}
+@media (min-width: 760px) and (max-width: 1099.98px) {
+  .home-page .hx-grid { grid-template-columns: minmax(0, 1fr) 340px; }
+  .hx-grid .hero-text { grid-column: 1 / -1; }
+  .hx-stage { height: auto; min-height: 480px; }
+  html .hero .hero-scrim, html:root .hero-3d-on .hero-scrim { background: linear-gradient(180deg, rgba(4,8,18,.55) 0%, rgba(4,8,18,.25) 45%, rgba(4,8,18,0) 60%); }
+}
+@media (max-width: 699.98px) {
+  .hs-1.on { background-image: url('/images/hero-arena-1-m.webp?v=1'); }
+  .hs-2.on { background-image: url('/images/hero-arena-2-m.webp?v=1'); }
+  .hs-3.on { background-image: url('/images/hero-arena-3-m.webp?v=1'); }
+  .hs-4.on { background-image: url('/images/hero-photo-1-m.webp?v=1'); }
+  .hs-5.on { background-image: url('/images/hero-photo-2-m.webp?v=1'); }
+  .hs-6.on { background-image: url('/images/hero-photo-3-m.webp?v=1'); }
+  .hs-7.on { background-image: url('/images/hero-photo-4-m.webp?v=1'); }
+  .hs-8.on { background-image: url('/images/hero-photo-5-m.webp?v=1'); }
+  .hs-9.on { background-image: url('/images/hero-photo-6-m.webp?v=1'); }
+  .hs-10.on { background-image: url('/images/hero-photo-7-m.webp?v=1'); }
+  .home-page .hx-grid { gap: 12px; } }
+
+/* Thẻ giải: chiều cao không đổi dù tên giải 1 hay 2 dòng; đổi giải bằng lớp phủ mờ dần */
+.hx-spot { background: rgba(9,14,24,.94); }
+.hx-spot-name { min-height: 2.5em; }
+.hx-spot-name a { color: var(--ink); }
+.hx-cd-at { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hx-spot-ghost { position: absolute; inset: 0; z-index: 2; background: #090e18; pointer-events: none; opacity: 1; transition: opacity .6s ease; }
+.hx-spot-ghost.out { opacity: 0; }
+.hx-spot.is-loading .hx-cd b, .hx-spot.is-loading .btn { opacity: .35; }
+/* Giữ sẵn chỗ cho thanh menu và dải "Sự kiện" (nạp sau) để khung đầu không bị đẩy xuống lúc mở trang. Dải sự kiện trước đây bị
+   menu che mất (lề âm viết cho kiểu trang cũ). */
+#site-header:empty { min-height: 65px; }
+.home-page #ticker-root { min-height: 47px; }
+.home-page .ticker-bar { margin-top: 0; }
+.ticker-label.ticker-event { color: #1b1300; background: #f2c14e; padding: 2px 7px; border-radius: 5px; }
