@@ -80,7 +80,8 @@ public sealed class DeadConnectionRetryInterceptor : DbCommandInterceptor, IDbTr
         _log.LogInformation("Kết nối database vừa bị cắt ({Reason}) — đã tự nối lại và chạy lại câu lệnh.", ex.GetBaseException().Message);
         try { c.Close(); } catch { /* đã chết */ }
         try { if (c is MySqlConnection my) MySqlConnection.ClearPool(my); } catch { }
-        c.Open();
+        try { c.Open(); }
+        catch (Exception e2) when (DbFailover.TrySwitch(e2)) { c.ConnectionString = DbFailover.Current; c.Open(); }   // DB chung mất hẳn → dự phòng
     }
 
     private async Task ReconnectAsync(DbConnection c, Exception ex)
@@ -89,7 +90,8 @@ public sealed class DeadConnectionRetryInterceptor : DbCommandInterceptor, IDbTr
         _log.LogInformation("Kết nối database vừa bị cắt ({Reason}) — đã tự nối lại và chạy lại câu lệnh.", ex.GetBaseException().Message);
         try { await c.CloseAsync(); } catch { /* đã chết */ }
         try { if (c is MySqlConnection my) MySqlConnection.ClearPool(my); } catch { }
-        await c.OpenAsync(CancellationToken.None);
+        try { await c.OpenAsync(CancellationToken.None); }
+        catch (Exception e2) when (DbFailover.TrySwitch(e2)) { c.ConnectionString = DbFailover.Current; await c.OpenAsync(CancellationToken.None); }   // DB chung mất hẳn → dự phòng
     }
 
     // ---------- Đọc (ToList, First, Count...) ----------

@@ -8,6 +8,9 @@ namespace ETOMS_API.Repositories;
 // Interceptor này bỏ qua lệnh đóng: kết nối mở ở câu SQL đầu tiên và giữ đến hết request
 // (EtomsDbContext là scoped, khi dispose sẽ trả kết nối về pool). Request không chạy SQL thì không mở kết nối.
 // Worker nền tạo scope mới mỗi lượt nên cũng chỉ giữ kết nối trong một lượt.
+// Mất mạng / database chung tắt: lỗi "Unable to connect" chỉ đi XUYÊN QUA lớp này (sinh ra trong MySql.Data). Đánh dấu "không phải
+// code của mình" để Visual Studio (Just My Code) không dừng ở đây; lỗi vẫn tới GlobalExceptionHandler → API trả 503 tiếng Việt.
+[System.Diagnostics.DebuggerNonUserCode]
 public sealed class KeepConnectionOpenInterceptor : DbConnectionInterceptor
 {
     // Tự mở kết nối KHÔNG kèm token huỷ của request. Bắt tay SSL tới database ở xa mất 3–4 giây; nếu người dùng
@@ -17,7 +20,8 @@ public sealed class KeepConnectionOpenInterceptor : DbConnectionInterceptor
     public override InterceptionResult ConnectionOpening(
         DbConnection connection, ConnectionEventData eventData, InterceptionResult result)
     {
-        connection.Open();
+        try { connection.Open(); }
+        catch (Exception ex) when (DbFailover.TrySwitch(ex)) { connection.ConnectionString = DbFailover.Current; connection.Open(); }   // DB chung mất → dự phòng
         return InterceptionResult.Suppress();
     }
 
@@ -25,7 +29,8 @@ public sealed class KeepConnectionOpenInterceptor : DbConnectionInterceptor
         DbConnection connection, ConnectionEventData eventData, InterceptionResult result,
         CancellationToken cancellationToken = default)
     {
-        await connection.OpenAsync(CancellationToken.None);
+        try { await connection.OpenAsync(CancellationToken.None); }
+        catch (Exception ex) when (DbFailover.TrySwitch(ex)) { connection.ConnectionString = DbFailover.Current; await connection.OpenAsync(CancellationToken.None); }   // DB chung mất → dự phòng
         return InterceptionResult.Suppress();
     }
 
