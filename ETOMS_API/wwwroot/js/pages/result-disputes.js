@@ -28,8 +28,8 @@
                 '<div><div class="fw-800">' + Ui.escapeHtml(d.teamAName) + ' vs ' + Ui.escapeHtml(d.teamBName) + '</div>' +
                 '<div style="color:var(--muted);font-size:.86rem;margin-top:2px">' + Ui.escapeHtml(d.tournamentName) + '</div></div>' +
                 '<div class="d-flex flex-wrap gap-2 align-items-center">' +
-                '<span class="badge ' + (d.openReason === 'FLAGGED' ? 'badge-danger' : 'badge-soft') + '">' + reasonLabel(d.openReason) + '</span>' +
-                '<span class="badge ' + (d.status === 'UNDER_REVIEW' ? 'badge-active' : 'badge-gold') + '">' + (d.status === 'UNDER_REVIEW' ? 'Đang xem xét' : 'Mới mở') + '</span>' +
+                '<span class="badge ' + (d.openReason === 'REPORT_TIMEOUT' ? 'badge-gold' : 'badge-danger') + '">' + reasonLabel(d.openReason) + '</span>' +
+                '<span class="badge ' + (d.status === 'UNDER_REVIEW' ? 'badge-active' : 'badge-soft') + '">' + (d.status === 'UNDER_REVIEW' ? 'Đang xem xét' : 'Mới mở') + '</span>' +
                 '<span class="text-muted-2 text-small">' + fmtDateShort(d.openedAt) + '</span>' +
                 '</div></div></a>';
     }

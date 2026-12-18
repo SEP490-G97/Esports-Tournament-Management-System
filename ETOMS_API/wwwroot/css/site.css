@@ -100,6 +100,7 @@
   --primary-ink: #2840c9;
   --primary-050: rgba(52,81,232,.08);
   --gold: #8f6205;
+  --on-gold: #ffffff;   /* chữ trên nền vàng sẫm của giao diện sáng (nhãn "Thắng" ở trang trận) */
   --gold-050: rgba(242,193,78,.2);
   --live: #d61f45;
   --live-bg: rgba(214,31,69,.08);

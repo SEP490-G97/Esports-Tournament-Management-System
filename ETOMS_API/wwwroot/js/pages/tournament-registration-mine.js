@@ -21,6 +21,12 @@
         return head + (paid ? ' Lệ phí ' + money + ' đội đã nộp sẽ KHÔNG được hoàn lại.' : '') + ' Đơn đã rút không khôi phục được. Vẫn rút đơn?';
     }
 
+    // Màu nhãn theo trạng thái: chờ = vàng, đã duyệt = xanh lá, từ chối / bị loại / hết hạn = đỏ, danh sách chờ = xanh dương, đã rút / nháp = xám
+    function statusClass(status) {
+        return { PENDING: 'badge-gold', APPROVED: 'badge-active', REJECTED: 'badge-danger', DISQUALIFIED: 'badge-danger', EXPIRED: 'badge-danger',
+            WAITLISTED: 'badge-soft', WITHDRAWN: 'badge-done', DRAFT: 'badge-done' }[status] || 'badge-soft';
+    }
+
     function statusLabel(status) {
         return {
             DRAFT: 'Bản nháp',
@@ -98,7 +104,7 @@
             return '<article class="feature-card registration-mine-card">' +
                 '<div class="d-flex justify-content-between gap-3 flex-wrap"><div><h2>' + Ui.escapeHtml(item.tournamentName) + '</h2>' +
                 '<div class="muted-copy">' + Ui.escapeHtml(item.teamName) + ' [' + Ui.escapeHtml(item.teamTag) + ']</div></div>' +
-                '<span class="badge badge-soft">' + Ui.escapeHtml(statusLabel(item.status)) + '</span></div>' +
+                '<span class="badge ' + statusClass(item.status) + '">' + Ui.escapeHtml(statusLabel(item.status)) + '</span></div>' +
                 (item.status === 'WAITLISTED' ? '<p class="field-hint mt-2">Vị trí chờ: ' + Number(item.waitlistPosition) + ' · ' + Number(item.waitlistAheadCount) + ' đội phía trước.</p>' : '') +
                 (item.reviewNote ? '<p class="field-hint mt-2">' + Ui.escapeHtml(item.reviewNote) + '</p>' : '') +
                 (item.rulebookVersionAccepted ? '<p class="item-sub mt-2">Đã đồng ý thể lệ phiên bản ' + Number(item.rulebookVersionAccepted) +
