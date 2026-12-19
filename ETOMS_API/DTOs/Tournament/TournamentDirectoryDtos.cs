@@ -90,8 +90,7 @@ public sealed record TournamentOverviewDto(
 
 // POR-04: đội chính thức (đã duyệt, kể cả đội bị loại giữa giải — vẫn là đội đã tham dự) và đội trong danh sách chờ
 // (chỉ tên đội — không lộ dữ liệu cá nhân thành viên).
-// Elo: tính từ các trận đã có kết quả của cùng tựa game (TeamElo), Played = số trận đã tính.
-public sealed record ParticipantDto(int TeamId, string Name, string Tag, string? LogoUrl, int? WaitlistPosition, int? FinalRank, string? PlacementLabel, bool Disqualified = false, int? Elo = null, int Played = 0);
+public sealed record ParticipantDto(int TeamId, string Name, string Tag, string? LogoUrl, int? WaitlistPosition, int? FinalRank, string? PlacementLabel, bool Disqualified = false);
 
 public sealed record TournamentParticipantsDto(
     int TournamentId,
