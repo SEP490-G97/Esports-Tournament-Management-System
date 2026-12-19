@@ -90,6 +90,7 @@ public class GroupStandingService : IGroupStandingService
         foreach (var group in matches.GroupBy(m => nodeInfo[m.BracketNodeId].GroupLabel ?? "?").OrderBy(g => g.Key))
         {
             var rows = GroupStandingCalculator.Compute(group.Select(m => new GroupStandingCalculator.GroupMatch(m.TeamAid, m.TeamBid, m.ScoreA, m.ScoreB, m.WinnerTeamId, m.Status, m.ResultSource)), order, null, group.Key + "-");
+            if (isAdvanced) rows = SplitTiesByAdvancement(rows, advanced);
             var blockingTies = rows.Where(r => r.TieKey is not null && advance is int k && rows.Where(x => x.TieKey == r.TieKey).Min(x => x.Position) <= k)
                 .Select(r => r.TeamId).ToHashSet();
 
@@ -138,6 +139,36 @@ public class GroupStandingService : IGroupStandingService
                 ? "Vòng bảng đã kết thúc. Có đội bằng nhau sau mọi tiêu chí, chờ Ban tổ chức xếp hạng."
                 : "Vòng bảng đã kết thúc.");
         return State(board, "IN_PROGRESS", $"Vòng bảng đang diễn ra: {board.FinishedMatches}/{board.TotalMatches} trận đã có kết quả.");
+    }
+
+    // Góp ý 19/12: nhóm đội bằng nhau sau mọi tiêu chí vắt qua vạch đi tiếp được Ban tổ chức xếp (bốc thăm) lúc chuyển vòng,
+    // nhưng quyết định đó không lưu riêng — chỉ biết qua việc đội nào đã vào nhánh loại trực tiếp. Trước đây nhóm hòa xếp theo
+    // mã đội nên đội bị loại có thể đứng trên đội đi tiếp. Nay trong mỗi nhóm hòa: đội đi tiếp lên trên, đội bị loại xuống dưới.
+    private static List<GroupStandingCalculator.Row> SplitTiesByAdvancement(List<GroupStandingCalculator.Row> rows, HashSet<int> advanced)
+    {
+        var result = new List<GroupStandingCalculator.Row>();
+        foreach (var block in rows.GroupBy(r => r.TieKey ?? "#" + r.TeamId))
+        {
+            var members = block.ToList();
+            var up = members.Where(r => advanced.Contains(r.TeamId)).ToList();
+            var down = members.Where(r => !advanced.Contains(r.TeamId)).ToList();
+            if (members[0].TieKey is null || up.Count == 0 || down.Count == 0) { result.AddRange(members); continue; }
+
+            var position = members[0].Position;
+            void Place(List<GroupStandingCalculator.Row> part, int at, string suffix)
+            {
+                foreach (var r in part)
+                {
+                    r.Position = at;
+                    r.DecidedBy = GroupStandingCalculator.OrganizerDecision;
+                    r.TieKey = part.Count > 1 ? r.TieKey + suffix : null;   // còn nhiều đội thì vẫn hòa với nhau
+                }
+                result.AddRange(part);
+            }
+            Place(up, position, "-in");
+            Place(down, position + up.Count, "-out");
+        }
+        return result;
     }
 
     private static GroupStandingBoardDto State(GroupStandingBoardDto board, string state, string message)
