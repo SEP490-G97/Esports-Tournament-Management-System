@@ -634,11 +634,17 @@
 
     async function load(first) {
         try {
+            // 19/12: gọi bảng xếp hạng SONG SONG với nhánh (trước đây chờ nhánh xong mới gọi, thêm một lượt chờ database ở xa).
+            // Lần đầu chưa biết giải có vòng bảng không nên gọi luôn; các lần làm mới chỉ gọi khi giải có vòng bảng.
+            var standingsReq = (!board || board.hasGroupStage)
+                ? Api.get('/api/tournaments/' + tournamentId + '/standings').then(function (r) { return r.data; }, function () { return null; })
+                : null;
             var res = await Api.get('/api/tournaments/' + tournamentId + '/bracket-view');
             var changed = !board || board.version !== res.data.version;
             board = res.data;
             if (board.hasGroupStage) {
-                try { standings = (await Api.get('/api/tournaments/' + tournamentId + '/standings')).data; } catch (e) { standings = null; }
+                standings = standingsReq ? await standingsReq
+                    : await Api.get('/api/tournaments/' + tournamentId + '/standings').then(function (r) { return r.data; }, function () { return null; });
             }
             if (changed || first || board.hasGroupStage) render();
             else {
