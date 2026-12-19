@@ -311,6 +311,7 @@ namespace ETOMS_API.Services.Impl
             if ((dto.PrizePoolDescription ?? "").Trim().Length > 20000) throw new BadRequestException("Cơ cấu giải thưởng tối đa 20000 ký tự.");
 
             tournament.EntryFee = dto.EntryFee;
+            tournament.RequirePaymentProof = dto.EntryFee > 0;   // 19/12: cố định theo lệ phí
             tournament.BankAccountInfo = bankInfo;
             tournament.PrizeStructure = string.IsNullOrWhiteSpace(dto.PrizePoolDescription) ? null : dto.PrizePoolDescription.Trim();
 
@@ -328,7 +329,7 @@ namespace ETOMS_API.Services.Impl
                 throw new ConflictException("Giải đấu không tồn tại hoặc đã được công bố.");
 
             tournament.RequireIdentityDocument = dto.RequireStudentCard;
-            tournament.RequirePaymentProof = dto.RequirePaymentBill && tournament.EntryFee > 0;   // giải miễn phí không có biên lai để nộp
+            tournament.RequirePaymentProof = tournament.EntryFee > 0;   // 19/12: cố định theo lệ phí — có lệ phí thì bắt buộc biên lai, miễn phí thì không
             tournament.RequireInGameName = dto.RequireIgnVerify;
             await _context.SaveChangesAsync();
             return true;
@@ -343,7 +344,7 @@ namespace ETOMS_API.Services.Impl
                 throw new ConflictException("Giải đấu không tồn tại hoặc đã được công bố.");
 
             tournament.RequireIdentityDocument = dto.RequireStudentCard;
-            tournament.RequirePaymentProof = dto.RequirePaymentBill && tournament.EntryFee > 0;   // giải miễn phí không có biên lai để nộp
+            tournament.RequirePaymentProof = tournament.EntryFee > 0;   // 19/12: cố định theo lệ phí — có lệ phí thì bắt buộc biên lai, miễn phí thì không
             tournament.RequireInGameName = dto.RequireIgnVerify;
 
             tournament.Status = "PUBLISHED";

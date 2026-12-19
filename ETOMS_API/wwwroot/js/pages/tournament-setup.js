@@ -398,12 +398,11 @@ function switchStep(stepNum) {
         var free = !(Number((document.getElementById('tEntryFee') || {}).value) > 0);
         var bill = document.getElementById('chkPaymentProof');
         if (bill) {
-            bill.disabled = free; bill.title = free ? 'Giải miễn phí nên không cần biên lai' : '';
-            // 19/12: bước 4 có lệ phí thì tự tích "Yêu cầu biên lai" (mỗi lần lệ phí đổi sang mức mới); người dùng bỏ tích tay thì giữ nguyên.
-            var feeVal = String(Number(document.getElementById('tEntryFee').value) || 0);
-            if (free) bill.checked = false;
-            else if (bill.dataset.autoFee !== feeVal) bill.checked = true;
-            bill.dataset.autoFee = feeVal;
+            // 19/12: ô "Yêu cầu biên lai" cố định theo lệ phí ở bước 4 — có lệ phí thì luôn tích (không bỏ được),
+            // miễn phí thì không tích. Máy chủ cũng tự đặt theo lệ phí (TournamentSetupService).
+            bill.disabled = true;
+            bill.checked = !free;
+            bill.title = free ? 'Giải miễn phí nên không cần biên lai' : 'Giải có lệ phí nên bắt buộc nộp biên lai';
         }
     }
     for (var i = 1; i <= 6; i++) {
