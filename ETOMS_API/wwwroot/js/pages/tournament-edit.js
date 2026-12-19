@@ -64,8 +64,14 @@
         legacy.textContent = legacy.hidden ? '' : 'Đang lưu: “' + stored + '”. Chọn ngân hàng và nhập lại số tài khoản, chủ tài khoản để cập nhật.';
         syncFeeRequired();
     }
-    function syncFeeRequired() {
-        document.querySelector('[data-fee-req]').hidden = !(Number(el('EntryFee').value) > 0);
+    function syncFeeRequired(fromInput) {
+        var fee = Number(el('EntryFee').value) || 0, bill = el('RequirePaymentProof');
+        document.querySelector('[data-fee-req]').hidden = !(fee > 0);
+        // 19/12: có lệ phí thì tự tích "Yêu cầu nộp biên lai lệ phí"; miễn phí thì bỏ tích và khóa ô (không có biên lai để nộp).
+        bill.disabled = !(fee > 0);
+        bill.title = fee > 0 ? '' : 'Giải miễn phí nên không cần biên lai';
+        if (!(fee > 0)) bill.checked = false;
+        else if (fromInput === true) bill.checked = true;
     }
     function wireBank() {
         BankAccount.wireInputs(el('bank-number'), el('bank-holder'));
@@ -77,7 +83,7 @@
                 });
             });
         });
-        el('EntryFee').addEventListener('input', syncFeeRequired);
+        el('EntryFee').addEventListener('input', function () { syncFeeRequired(true); });
     }
     // Lỗi tài khoản nhận phí (chỉ khi người dùng có sửa 3 ô) — server kiểm lại đúng luật này.
     function bankError() {
