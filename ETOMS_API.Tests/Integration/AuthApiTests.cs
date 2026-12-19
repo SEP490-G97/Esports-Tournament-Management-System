@@ -126,6 +126,38 @@ public class AuthApiTests(ApiFixture api)
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsync("/auth/refresh", null)).StatusCode);
     }
 
+    // Góp ý 19/12 "dùng được một lúc bị văng ra": lượt làm mới bị bỏ dở (chuyển trang giữa chừng) nên trình duyệt
+    // gửi lại refresh token CŨ — trong 60 giây vẫn được cấp token mới; token đã thu hồi (đăng xuất) thì không.
+    [LocalDbFact]
+    public async Task Refresh_OldTokenResentWithinGrace_StillSignedIn_ButNotAfterLogout()
+    {
+        var raw = api.Factory!.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false });
+        raw.DefaultRequestHeaders.Add(TestClientIpStartupFilter.Header, ApiFixture.NextIp());
+        static string CookieOf(HttpResponseMessage r) =>
+            r.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("refresh_token=")).Split(';')[0];
+        async Task<HttpResponseMessage> RefreshWith(string cookie)
+        {
+            var req = new HttpRequestMessage(HttpMethod.Post, "/auth/refresh");
+            req.Headers.Add("Cookie", cookie);
+            return await raw.SendAsync(req);
+        }
+
+        var login = await raw.PostAsJsonAsync("/auth/login", new { email = "btc.ha@demo.etoms", password = ApiFixture.DemoPassword });
+        login.EnsureSuccessStatusCode();
+        var first = CookieOf(login);
+
+        var lost = await RefreshWith(first);              // máy chủ đã đổi token, giả sử trình duyệt không nhận được
+        Assert.Equal(HttpStatusCode.OK, lost.StatusCode);
+        var again = await RefreshWith(first);             // trình duyệt gửi lại token cũ
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        var current = CookieOf(again);
+
+        var logout = new HttpRequestMessage(HttpMethod.Post, "/auth/logout");
+        logout.Headers.Add("Cookie", current);
+        (await raw.SendAsync(logout)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await RefreshWith(current)).StatusCode);
+    }
+
     [LocalDbFact]
     public async Task Refresh_WithoutCookie_Returns401()
         => Assert.Equal(HttpStatusCode.Unauthorized, (await api.Anonymous().PostAsync("/auth/refresh", null)).StatusCode);
