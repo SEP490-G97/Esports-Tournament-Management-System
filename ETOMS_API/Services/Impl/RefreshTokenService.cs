@@ -11,6 +11,7 @@ namespace ETOMS_API.Services.Impl
     public class RefreshTokenService(EtomsDbContext db, ITokenService tokens, IOptions<JwtOptions> options) : IRefreshTokenService {
         private readonly JwtOptions _o = options.Value;
         internal static readonly TimeSpan ReuseGrace = TimeSpan.FromSeconds(60);
+        private static readonly TimeSpan RevokedBackdate = TimeSpan.FromMinutes(1);
 
 
         public async Task<ConsumeResult> ConsumeAsync(string rawToken, CancellationToken ct = default)
@@ -67,15 +68,16 @@ namespace ETOMS_API.Services.Impl
             return (raw, expires);
         }
 
-        // Thu hồi = cho hết hạn ngay (ExpiresAt = bây giờ), để khác với "đã đổi" (chỉ có UsedAt) và không được hưởng
-        // khoảng ân hạn 60 giây của ConsumeAsync.
+        // Thu hồi = cho hết hạn ngay, để khác với "đã đổi" (chỉ có UsedAt) và không được hưởng khoảng ân hạn 60 giây của
+        // ConsumeAsync. Đặt lùi 1 phút: cột DATETIME làm tròn tới giây (có thể tròn LÊN), đặt đúng "bây giờ" thì ngay sau
+        // đó token vẫn có thể chưa hết hạn.
         public async Task RevokeAsync(string rawToken, CancellationToken ct = default)
         {
             var hash = tokens.HashToken(rawToken);
             var now = DateTime.UtcNow;
             await db.AuthTokens
                 .Where(t => t.TokenHash == hash && t.TokenType == TokenTypes.Refresh && t.ExpiresAt > now)
-                .ExecuteUpdateAsync(s => s.SetProperty(t => t.UsedAt, t => t.UsedAt ?? now).SetProperty(t => t.ExpiresAt, now), ct);
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.UsedAt, t => t.UsedAt ?? now).SetProperty(t => t.ExpiresAt, now - RevokedBackdate), ct);
         }
 
         public async Task RevokeAllAsync(int accountId, CancellationToken ct = default)
@@ -83,7 +85,7 @@ namespace ETOMS_API.Services.Impl
             var now = DateTime.UtcNow;
             await db.AuthTokens
                 .Where(t => t.AccountId == accountId && t.TokenType == TokenTypes.Refresh && t.ExpiresAt > now)
-                .ExecuteUpdateAsync(s => s.SetProperty(t => t.UsedAt, t => t.UsedAt ?? now).SetProperty(t => t.ExpiresAt, now), ct);
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.UsedAt, t => t.UsedAt ?? now).SetProperty(t => t.ExpiresAt, now - RevokedBackdate), ct);
         }
     }
 }
