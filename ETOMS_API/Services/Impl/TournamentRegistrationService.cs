@@ -574,7 +574,7 @@ public sealed class TournamentRegistrationService : ITournamentRegistrationServi
             || registration.PaymentStatus == "REFUNDED")
         {
             return Result.Failure<PaymentRecordResponse>("Không thể cập nhật lệ phí cho đơn này.", StatusCodes.Status409Conflict);
-        }
+        }   
         if (declaredAmount < 0)
         {
             return Result<PaymentRecordResponse>.FieldFailure(nameof(declaredAmount), "Số tiền khai báo không được âm.");
