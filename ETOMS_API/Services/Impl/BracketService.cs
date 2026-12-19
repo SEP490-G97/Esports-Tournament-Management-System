@@ -37,10 +37,13 @@ public class BracketService : IBracketService
         foreach (var t in list)
             if (elo.TryGetValue(t.TeamId, out var r)) { t.Elo = r.Elo; t.MatchesPlayed = r.Played; }
         var byElo = list.OrderByDescending(t => t.Elo).ThenBy(t => t.SeedRank).ToList();
+        // 19/12: mọi đội cùng Elo (chưa ai có trận được tính) thì KHÔNG chia bậc — trước đây vẫn chia theo thứ tự duyệt đơn,
+        // làm "bốc thăm ngẫu nhiên" thực chất bốc trong từng nhóm theo thứ tự duyệt và bảng Elo hiện bậc không có nghĩa.
+        var sameElo = list.Select(t => t.Elo).Distinct().Count() <= 1;
         for (int i = 0; i < byElo.Count; i++)
         {
-            byElo[i].Tier = TeamElo.TierOf(i, byElo.Count);
-            byElo[i].TierLabel = TeamElo.TierNames[byElo[i].Tier];
+            byElo[i].Tier = sameElo ? 0 : TeamElo.TierOf(i, byElo.Count);
+            byElo[i].TierLabel = sameElo ? "Chưa xếp bậc" : TeamElo.TierNames[byElo[i].Tier];
         }
         return list;
     }

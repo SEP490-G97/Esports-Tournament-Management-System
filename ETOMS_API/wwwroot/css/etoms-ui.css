@@ -1737,3 +1737,22 @@ html .hero .hero-scrim, html:root .hero-3d-on .hero-scrim {
 .home-page #ticker-root { min-height: 47px; }
 .home-page .ticker-bar { margin-top: 0; }
 .ticker-label.ticker-event { color: #1b1300; background: #f2c14e; padding: 2px 7px; border-radius: 5px; }
+
+/* 19/12 — Elo đội: chip nhỏ cạnh tên (Đội tham dự, xếp hạt giống) + bảng Elo ở trang Chia nhánh */
+.elo-chip { flex: none; display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: .74rem; font-weight: 700;
+  font-variant-numeric: tabular-nums; color: var(--accent-ink, var(--cyan)); background: rgba(var(--accent-rgb, 34,211,238), .1); border: 1px solid rgba(var(--accent-rgb, 34,211,238), .28); white-space: nowrap; }
+.part-row .elo-chip { margin-right: 6px; }
+.elo-panel { margin: 4px 0 16px; border: 1px solid var(--border-soft); border-radius: 12px; padding: 10px 14px; background: var(--panel-2); }
+.elo-panel summary { cursor: pointer; font-weight: 700; }
+.elo-panel .hint { margin: 8px 0; }
+.elo-table td, .elo-table th { padding: 6px 10px; }
+.tier-chip { display: inline-block; padding: 1px 8px; border-radius: 6px; font-size: .74rem; font-weight: 700; white-space: nowrap; }
+.tier-chip.tier-0 { color: #0e7490; background: rgba(34,211,238,.16); }
+.tier-chip.tier-1 { color: #475569; background: rgba(148,163,184,.22); }
+.tier-chip.tier-2 { color: #8f6205; background: rgba(242,193,78,.22); }
+.tier-chip.tier-3 { color: #64748b; background: rgba(100,116,139,.14); }
+:root:not([data-theme="light"]) .tier-chip.tier-0 { color: #67e3f5; }
+:root:not([data-theme="light"]) .tier-chip.tier-1 { color: #cbd5e1; }
+:root:not([data-theme="light"]) .tier-chip.tier-2 { color: #f2c14e; }
+:root:not([data-theme="light"]) .tier-chip.tier-3 { color: #a3adbf; }
+.tier-chip.tier-none { color: var(--muted); background: rgba(148,163,184,.14); }

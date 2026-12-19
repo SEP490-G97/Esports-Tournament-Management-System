@@ -15,9 +15,13 @@ internal static class TeamElo
     private const double K = 32;
     public static readonly string[] TierNames = { "Kim cương", "Bạch kim", "Vàng", "Bạc" };
 
-    public static async Task<Dictionary<int, (int Elo, int Played)>> ComputeAsync(IUnitOfWork uow, int gameId)
+    public static Task<Dictionary<int, (int Elo, int Played)>> ComputeAsync(IUnitOfWork uow, int gameId)
+        => ComputeAsync(uow.Repository<Match>().Query(), gameId);
+
+    // Dùng chung cho nơi không có IUnitOfWork (trang Đội tham dự đọc thẳng DbContext).
+    public static async Task<Dictionary<int, (int Elo, int Played)>> ComputeAsync(IQueryable<Match> matches, int gameId)
     {
-        var games = await uow.Repository<Match>().Query().AsNoTracking()
+        var games = await matches.AsNoTracking()
             .Where(m => m.Tournament.GameId == gameId && m.Status == "VERIFIED" && m.ResultSource != "WALKOVER"
                 && m.WinnerTeamId != null && m.TeamAid != null && m.TeamBid != null)
             .OrderBy(m => m.VerifiedAt ?? m.ScheduledAt).ThenBy(m => m.MatchId)
