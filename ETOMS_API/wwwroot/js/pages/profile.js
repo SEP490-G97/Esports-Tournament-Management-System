@@ -1,4 +1,8 @@
 (function () {
+    // 19/12: màu theo trạng thái trận — đang tranh chấp = đỏ (trước đây mọi trạng thái cùng màu xanh)
+    function matchStatusClass(s) {
+        return s === 'DISPUTED' ? 'badge-danger' : s === 'LIVE' || s === 'VERIFIED' || s === 'WALKOVER' ? 'badge-active' : s === 'WAITING_REPORT' ? 'badge-gold' : s === 'CANCELLED' ? 'badge-done' : 'badge-soft';
+    }
     var accountId;
     var flash;
     var linkedGameAccounts = [];
@@ -425,7 +429,7 @@
         renderList(document.getElementById('match-history'), matches, 'Chưa có lịch sử trận đấu.', function (match) {
             var score = match.scoreFor === null || match.scoreAgainst === null ? 'Chưa có kết quả' : match.scoreFor + ' - ' + match.scoreAgainst;
             var schedule = match.scheduledAt ? Ui.fmtDateTime(match.scheduledAt) : 'Chưa xếp lịch';
-            return '<div class="feature-list-item"><div><div class="item-title">' + Ui.escapeHtml(match.tournamentName) + ' · ' + Ui.escapeHtml(match.teamName) + '</div><div class="item-sub">' + Ui.escapeHtml(match.slot) + ' · ' + Ui.escapeHtml(schedule) + '</div></div><span class="badge badge-soft">' + Ui.escapeHtml(match.statusLabel || match.status) + ' · ' + Ui.escapeHtml(score) + '</span></div>';
+            return '<div class="feature-list-item"><div><div class="item-title">' + Ui.escapeHtml(match.tournamentName) + ' · ' + Ui.escapeHtml(match.teamName) + '</div><div class="item-sub">' + Ui.escapeHtml(match.slot) + ' · ' + Ui.escapeHtml(schedule) + '</div></div><span class="badge ' + matchStatusClass(match.status) + '">' + Ui.escapeHtml(match.statusLabel || match.status) + ' · ' + Ui.escapeHtml(score) + '</span></div>';
         });
     }
 

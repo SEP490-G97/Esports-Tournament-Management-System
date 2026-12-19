@@ -1,4 +1,8 @@
 (function () {
+    // 19/12: màu theo trạng thái trận — đang tranh chấp = đỏ (trước đây mọi trạng thái cùng màu xanh)
+    function matchStatusClass(s) {
+        return s === 'DISPUTED' ? 'badge-danger' : s === 'LIVE' || s === 'VERIFIED' || s === 'WALKOVER' ? 'badge-active' : s === 'WAITING_REPORT' ? 'badge-gold' : s === 'CANCELLED' ? 'badge-done' : 'badge-soft';
+    }
     var accountId = Ui.qsInt('id');
     var flash = document.getElementById('public-profile-flash');
     var esc = function (s) { return Ui.escapeHtml(s == null ? '' : String(s)); };
@@ -109,7 +113,7 @@
             var score = match.scoreFor !== null && match.scoreAgainst !== null ? ' ' + match.scoreFor + ' - ' + match.scoreAgainst : '';
             right = '<span class="badge ' + (win ? 'badge-active' : 'badge-danger') + ' pp-result">' + (win ? 'Thắng' : 'Thua') + esc(score) + '</span>';
         } else {
-            right = '<span class="badge badge-soft">' + esc(match.statusLabel || match.status) + '</span>';
+            right = '<span class="badge ' + matchStatusClass(match.status) + '">' + esc(match.statusLabel || match.status) + '</span>';
         }
         return '<div class="feature-list-item pp-match' + (match.outcome ? ' is-' + match.outcome.toLowerCase() : '') + '">' +
             '<div class="grow"><div class="item-title">' + title + '</div>' +

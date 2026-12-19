@@ -460,13 +460,16 @@
         var box = document.getElementById('subList');
         if (!box) return;
         try {
-            var list = await Api.get('/api/matches/' + matchId + '/ops/substitute-requests');
+            // 19/12: máy chủ trả { message, data: [...] } — trước đây đọc thẳng như mảng nên luôn hiện "Chưa có yêu cầu nào".
+            var res = await Api.get('/api/matches/' + matchId + '/ops/substitute-requests');
+            var list = Array.isArray(res) ? res : (res && Array.isArray(res.data) ? res.data : []);
+            var ST = { APPROVED: ['Đã duyệt', 'badge-active'], REJECTED: ['Từ chối', 'badge-danger'], CANCELLED: ['Đã hủy', 'badge-done'] };
             if (!list.length) { box.innerHTML = '<h3>Yêu cầu thay người</h3><p class="muted">Chưa có yêu cầu nào.</p>'; return; }
             var rows = list.map(function (r) {
                 var actions = r.status === 'PENDING'
                     ? '<button class="btn btn-ghost" data-approve="' + r.matchRequestId + '">Duyệt</button>' +
                       '<button class="btn btn-ghost" data-reject="' + r.matchRequestId + '">Từ chối</button>'
-                    : '<span class="badge badge-soft">' + r.status + '</span>';
+                    : '<span class="badge ' + (ST[r.status] || [r.status, 'badge-soft'])[1] + '">' + Ui.escapeHtml((ST[r.status] || [r.status])[0]) + '</span>';
                 return '<p>' + Ui.escapeHtml(r.outName) + ' → ' + Ui.escapeHtml(r.inName) +
                     ' (' + Ui.escapeHtml(r.reason) + ') ' + actions + '</p>';
             }).join('');
