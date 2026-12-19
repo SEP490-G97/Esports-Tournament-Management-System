@@ -117,7 +117,9 @@ public sealed class InMemoryDb : IDisposable
             TournamentId = _nextId++, GameId = gameId, OrganizerAccountId = organizerAccountId, Name = "Giải " + _nextId,
             Format = format, MaxTeams = 8, StarterCount = 3, MaxSubstitutes = 1, Status = status,
             RegOpenAt = DateTime.UtcNow.AddDays(-10), RegCloseAt = DateTime.UtcNow.AddDays(-5), StartAt = DateTime.UtcNow.AddDays(-1),
-            CreatedAt = DateTime.UtcNow
+            CreatedAt = DateTime.UtcNow,
+            // Giải đang/đã diễn ra thì nhánh đã khóa (góp ý 19/12: trận chỉ chơi được khi nhánh đã khóa).
+            BracketLockedAt = status is "ONGOING" or "COMPLETED" ? DateTime.UtcNow.AddDays(-2) : null
         };
         Db.Tournaments.Add(tour); Db.SaveChanges();
         return tour;

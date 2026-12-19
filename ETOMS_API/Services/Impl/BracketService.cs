@@ -574,8 +574,24 @@ public class BracketService : IBracketService
         var nodes = await _uow.Repository<BracketNode>().Query().Where(n => n.TournamentId == tournamentId).ToListAsync();
         foreach (var n in nodes) { n.Status = "DRAFT"; _uow.Repository<BracketNode>().Update(n); }
 
+        // Góp ý 19/12: mở khóa = nhánh trở lại bản nháp. Trước đây trọng tài đã gán, điểm danh, phòng đấu vẫn giữ nên trận
+        // trong nhánh nháp vẫn nhập tỉ số được. Nay gỡ hết; khóa lại thì BTC gán trọng tài lại (lịch thi đấu giữ nguyên).
+        foreach (var m in matches.Where(m => m.Status is "PENDING" or "READY"))
+        {
+            m.RefereeAccountId = null;
+            m.TeamAcheckedInAt = null;
+            m.TeamBcheckedInAt = null;
+            m.CheckInMode = "SELF";
+            m.OverrideReason = null;
+            m.RoomCode = null;
+            m.RoomPassword = null;
+            m.Status = "PENDING";
+            _uow.Repository<Match>().Update(m);
+        }
+
         await _uow.SaveChangesAsync();
-        return Result.Success("Đã mở khóa nhánh đấu — có thể đổi chỗ đội hoặc sinh lại nhánh.");
+        return Result.Success("Đã mở khóa nhánh đấu — nhánh trở lại bản nháp: người xem chưa thấy sơ đồ, trọng tài và điểm danh đã được gỡ. "
+            + "Có thể đổi chỗ đội hoặc sinh lại nhánh; khóa lại rồi gán trọng tài.");
     }
 
     // Đổi chỗ 2 đội ở MỌI vị trí của họ trong nhánh (ô hạt giống, trận vòng 1, trận vòng bảng, ô được

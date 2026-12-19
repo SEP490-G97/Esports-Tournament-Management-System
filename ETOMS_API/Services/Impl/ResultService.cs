@@ -117,6 +117,9 @@ public class ResultService : IResultService
 
         var myTeamId = await ResolveCaptainTeamIdAsync(match, captainAccountId);
         if (myTeamId is null) return Result.Failure("Bạn không phải đội trưởng của đội nào trong trận này.");
+        // Góp ý 19/12: nhánh nháp (chưa khóa) thì chưa đấu, chưa báo cáo.
+        if (!await _uow.Repository<Tournament>().AnyAsync(t => t.TournamentId == match.TournamentId && t.BracketLockedAt != null))
+            return Result.Failure(BracketGate.NotLockedMessage, StatusCodes.Status409Conflict);
 
         // Góp ý 29/11: chưa điểm danh / chưa tới giờ thi đấu thì chưa báo cáo được (trước đây trận còn "chờ điểm danh"
         // vẫn nộp được báo cáo, trận nhảy sang "chờ báo cáo" nên như thể đã điểm danh và trọng tài mất phần điểm danh).

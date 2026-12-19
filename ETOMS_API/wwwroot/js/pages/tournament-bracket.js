@@ -375,7 +375,6 @@
     // ===== Vòng bảng bên cạnh nhánh (UC-20 A2) =====
     function groupsHtml() {
         if (!board.hasGroupStage || !standings || !standings.groups.length) return '';
-        var marks = { QUALIFIED: 'Đi tiếp', PROVISIONAL: 'Tạm đi tiếp', PENDING_DECISION: 'Chờ BTC' };
         return '<div class="card-etoms" id="group-summary" style="margin-top:16px"><div class="body">' +
             '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">' +
             '<div class="section-title m-0">Vòng bảng</div>' +
@@ -384,7 +383,7 @@
             '<div class="bk-groups">' + standings.groups.map(function (g) {
                 return '<div class="bk-group"><div class="nm bk-group-name">Bảng ' + esc(g.groupLabel) + '</div><table class="bk-mini"><tbody>' +
                     g.rows.map(function (r) {
-                        return '<tr><td>' + r.position + '</td><td>' + esc(r.teamName) + (marks[r.mark] ? ' <span class="badge badge-active">' + marks[r.mark] + '</span>' : '') +
+                        return '<tr><td>' + r.position + '</td><td>' + esc(r.teamName) +   // góp ý 19/12: bỏ nhãn Đi tiếp / Tạm đi tiếp / Chờ BTC (sơ đồ nhánh phía trên đã thể hiện)
                             '</td><td class="text-end"><strong>' + r.points + '</strong></td></tr>';
                     }).join('') + '</tbody></table>' + groupMatchesHtml(g) + '</div>';
             }).join('') + '</div></div></div>';
