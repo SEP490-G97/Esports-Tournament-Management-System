@@ -397,7 +397,14 @@ function switchStep(stepNum) {
     if (stepNum === 6) {
         var free = !(Number((document.getElementById('tEntryFee') || {}).value) > 0);
         var bill = document.getElementById('chkPaymentProof');
-        if (bill) { bill.disabled = free; if (free) bill.checked = false; bill.title = free ? 'Giải miễn phí nên không cần biên lai' : ''; }
+        if (bill) {
+            bill.disabled = free; bill.title = free ? 'Giải miễn phí nên không cần biên lai' : '';
+            // 19/12: bước 4 có lệ phí thì tự tích "Yêu cầu biên lai" (mỗi lần lệ phí đổi sang mức mới); người dùng bỏ tích tay thì giữ nguyên.
+            var feeVal = String(Number(document.getElementById('tEntryFee').value) || 0);
+            if (free) bill.checked = false;
+            else if (bill.dataset.autoFee !== feeVal) bill.checked = true;
+            bill.dataset.autoFee = feeVal;
+        }
     }
     for (var i = 1; i <= 6; i++) {
         var panel = document.getElementById('panelStep' + i);
