@@ -67,11 +67,11 @@
     function syncFeeRequired(fromInput) {
         var fee = Number(el('EntryFee').value) || 0, bill = el('RequirePaymentProof');
         document.querySelector('[data-fee-req]').hidden = !(fee > 0);
-        // 19/12: có lệ phí thì tự tích "Yêu cầu nộp biên lai lệ phí"; miễn phí thì bỏ tích và khóa ô (không có biên lai để nộp).
-        bill.disabled = !(fee > 0);
-        bill.title = fee > 0 ? '' : 'Giải miễn phí nên không cần biên lai';
-        if (!(fee > 0)) bill.checked = false;
-        else if (fromInput === true) bill.checked = true;
+        // 19/12: ô cố định theo lệ phí — có lệ phí thì luôn tích (không bỏ được), miễn phí thì không tích.
+        // Máy chủ cũng tự đặt theo lệ phí (TournamentSettingsService).
+        bill.disabled = true;
+        bill.checked = fee > 0;
+        bill.title = fee > 0 ? 'Giải có lệ phí nên bắt buộc nộp biên lai' : 'Giải miễn phí nên không cần biên lai';
     }
     function wireBank() {
         BankAccount.wireInputs(el('bank-number'), el('bank-holder'));

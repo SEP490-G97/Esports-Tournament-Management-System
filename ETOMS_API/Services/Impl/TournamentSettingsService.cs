@@ -69,7 +69,7 @@ public class TournamentSettingsService : ITournamentSettingsService
             (Setup, "EntryFee", v.EntryFee != t.EntryFee),
             (Setup, "BankAccountInfo", Clean(v.BankAccountInfo) != t.BankAccountInfo),
             (Setup, "PrizeStructure", Clean(v.PrizeStructure) != t.PrizeStructure),
-            (Setup, "RequirePaymentProof", v.RequirePaymentProof != t.RequirePaymentProof),
+            (Setup, "RequirePaymentProof", v.EntryFee != t.EntryFee && (v.EntryFee > 0) != t.RequirePaymentProof),   // 19/12: đi theo lệ phí
             (Setup, "RequireInGameName", v.RequireInGameName != t.RequireInGameName),
             (Setup, "StarterCount", v.StarterCount != t.StarterCount),
             (Setup, "MaxSubstitutes", v.MaxSubstitutes != t.MaxSubstitutes),
@@ -183,7 +183,7 @@ public class TournamentSettingsService : ITournamentSettingsService
         t.EntryFee = v.EntryFee;
         t.BankAccountInfo = bankInfo;
         t.PrizeStructure = Clean(v.PrizeStructure);
-        t.RequirePaymentProof = v.RequirePaymentProof;
+        t.RequirePaymentProof = v.EntryFee > 0;   // 19/12: cố định theo lệ phí — có lệ phí thì bắt buộc biên lai, miễn phí thì không
         t.RequireInGameName = v.RequireInGameName;
         t.StarterCount = v.StarterCount;
         t.MaxSubstitutes = v.MaxSubstitutes;
