@@ -349,20 +349,49 @@ public class BracketServiceTests : IDisposable
         await _svc.LockBracketAsync(_tour.TournamentId, _organizer.AccountId);
     }
 
+    // Góp ý 19/12: nhánh nháp chỉ BTC thấy; khóa rồi mới công bố; mở khóa lại thì người ngoài lại không thấy.
+    [Fact]
+    public async Task BracketView_OnlyOrganizerSeesUnlockedDraft()
+    {
+        var view = new BracketViewService(_t.Uow);
+        var outsider = _t.Player("Khán giả");
+        Approve(4); SetTour(t => t.MaxTeams = 4);
+        await Generate();
+
+        async Task<bool> Sees(int? viewer) { _t.Forget(); return (await view.GetBracketAsync(_tour.TournamentId, viewer))!.CanViewBracket; }
+
+        Assert.Equal((false, false, true), (await Sees(null), await Sees(outsider.AccountId), await Sees(_organizer.AccountId)));
+        Assert.Equal(ETOMS_API.Utils.BracketGate.HiddenNotice, (await view.GetBracketAsync(_tour.TournamentId, null))!.Notice);
+
+        await _svc.LockBracketAsync(_tour.TournamentId, _organizer.AccountId);
+        Assert.Equal((true, true), (await Sees(null), await Sees(outsider.AccountId)));
+
+        await _svc.UnlockBracketAsync(_tour.TournamentId, _organizer.AccountId);
+        Assert.Equal((false, false, true), (await Sees(null), await Sees(outsider.AccountId), await Sees(_organizer.AccountId)));
+    }
+
     [Fact]
     public async Task Unlock_NoMatchPlayed_UnlockedAndBackToPublished()
     {
         await GenerateAndLock();
-        var tour = _t.Db.Tournaments.Single(x => x.TournamentId == _tour.TournamentId); tour.Status = "ONGOING"; _t.Db.SaveChanges();
+        var tour = _t.Db.Tournaments.Single(x => x.TournamentId == _tour.TournamentId); tour.Status = "ONGOING";
+        // Góp ý 19/12: trận đã gán trọng tài, hai đội đã điểm danh (READY) — mở khóa phải gỡ hết.
+        var played = _t.Db.Matches.Where(m => m.TournamentId == _tour.TournamentId && m.TeamAid != null && m.TeamBid != null).OrderBy(m => m.MatchId).First();
+        played.RefereeAccountId = _organizer.AccountId; played.TeamAcheckedInAt = played.TeamBcheckedInAt = DateTime.UtcNow;
+        played.Status = "READY"; played.RoomCode = "PHONG-1";
+        _t.Db.SaveChanges();
 
         var r = await _svc.UnlockBracketAsync(_tour.TournamentId, _organizer.AccountId);
 
         Assert.True(r.IsSuccess);
-        Assert.Equal("Đã mở khóa nhánh đấu — có thể đổi chỗ đội hoặc sinh lại nhánh.", r.Message);
+        Assert.StartsWith("Đã mở khóa nhánh đấu — nhánh trở lại bản nháp", r.Message);
         _t.Forget();
         tour = _t.Db.Tournaments.Single(x => x.TournamentId == _tour.TournamentId);
         Assert.Equal(("PUBLISHED", (DateTime?)null), (tour.Status, tour.BracketLockedAt));
         Assert.All(Nodes(), n => Assert.Equal("DRAFT", n.Status));
+        var after = _t.Db.Matches.Single(m => m.MatchId == played.MatchId);
+        Assert.Equal(("PENDING", (int?)null, (DateTime?)null, (DateTime?)null, (string?)null),
+            (after.Status, after.RefereeAccountId, after.TeamAcheckedInAt, after.TeamBcheckedInAt, after.RoomCode));
     }
 
     [Fact]

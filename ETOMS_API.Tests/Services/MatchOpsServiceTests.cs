@@ -88,6 +88,25 @@ public class MatchOpsServiceTests : IDisposable
             && (n.AccountId == _capA.AccountId || n.AccountId == _capB.AccountId)));
     }
 
+    // Góp ý 19/12: nhánh chưa khóa (bản nháp) thì chưa điểm danh, chưa xử thắng trắng; người ngoài không mở được trang trận.
+    [Fact]
+    public async Task BracketNotLocked_CheckInWalkoverRejected_DetailHiddenFromOutsiders()
+    {
+        _t.Forget();
+        var t = _t.Db.Tournaments.Single(x => x.TournamentId == _tour.TournamentId); t.BracketLockedAt = null; t.Status = "PUBLISHED";
+        _t.Db.SaveChanges(); _t.Forget();
+
+        await AssertRejected(() => _svc.SelfCheckInAsync(_semi1.MatchId, _capA.AccountId), BracketGate.NotLockedMessage, 409);
+        await AssertRejected(() => _svc.ManualCheckInAsync(_semi1.MatchId, _organizer.AccountId, new ManualCheckInRequest { TeamSide = "A", Reason = "Đội báo qua điện thoại" }),
+            BracketGate.NotLockedMessage, 409);
+        await AssertRejected(() => _svc.ProcessWalkoverAsync(_semi1.MatchId, _organizer.AccountId, new WalkoverRequest { WinnerTeamId = _a.TeamId, Reason = "Đội B vắng" }),
+            BracketGate.NotLockedMessage, 409);
+
+        Assert.Null(await _svc.GetMatchDetailAsync(_semi1.MatchId, null));
+        Assert.Null(await _svc.GetMatchDetailAsync(_semi1.MatchId, _capA.AccountId));
+        Assert.NotNull(await _svc.GetMatchDetailAsync(_semi1.MatchId, _organizer.AccountId));
+    }
+
     [Fact]
     public async Task SelfCheckIn_MatchWithoutSchedule_Allowed()
     {

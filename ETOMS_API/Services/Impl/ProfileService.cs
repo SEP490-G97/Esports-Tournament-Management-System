@@ -445,6 +445,7 @@ public sealed class ProfileService : IProfileService
         var matches = await _unitOfWork.Repository<Match>().Query()
             .AsNoTracking()
             .Where(match => tournamentIds.Contains(match.TournamentId)
+                && match.Tournament.BracketLockedAt != null   // góp ý 19/12: nhánh nháp chưa công bố
                 && ((match.TeamAid.HasValue && teamIds.Contains(match.TeamAid.Value))
                     || (match.TeamBid.HasValue && teamIds.Contains(match.TeamBid.Value))))
             .Select(match => new

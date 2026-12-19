@@ -11,8 +11,8 @@ namespace ETOMS_API.Services.Impl;
 
 // Module BRK-10, BRK-11 (UC-20). Dữ liệu nhánh knockout công khai cho trang sơ đồ cây và trang danh sách.
 // Chỉ đọc. Cây dựng theo ParentNodeId như BRK-01/04 và BRK-08 sinh ra; trận tranh hạng Ba nhận ra bằng ThirdPlaceMatch.
-// Nhánh đã sinh thì ai cũng xem được (chưa khóa = bản tạm, chỉ đọc); chưa sinh nhánh thì người xem thấy danh sách đội đã duyệt.
-// Lưu ý: nới so với UC-20 E1 (trước đây nhánh chưa khóa chỉ BTC xem) theo yêu cầu 15/11/2026.
+// Nhánh đã KHÓA thì ai cũng xem được; nhánh chưa khóa (bản nháp) chỉ BTC xem, người khác thấy danh sách đội đã duyệt
+// (UC-20 E1; góp ý 19/12 bỏ lại cách nới 15/11 vì mở khóa xong người ngoài vẫn thấy mọi thay đổi).
 public class BracketViewService : IBracketViewService
 {
     private readonly IUnitOfWork _uow;
@@ -47,8 +47,9 @@ public class BracketViewService : IBracketViewService
 
         var nodes = await _uow.Repository<BracketNode>().Query().Where(n => n.TournamentId == tournamentId).ToListAsync();
 
-        // Chưa sinh nhánh: người xem (không phải BTC) thấy danh sách đội đã duyệt thay vì trang trống.
-        if (nodes.Count == 0 && !isOrganizer)
+        // Chưa sinh nhánh, hoặc nhánh còn là bản nháp (chưa khóa — góp ý 19/12: chỉ BTC thấy, khóa rồi mới công bố;
+        // mở khóa lại thì ẩn lại): người xem (không phải BTC) thấy danh sách đội đã duyệt thay vì sơ đồ.
+        if ((nodes.Count == 0 || !dto.IsLocked) && !isOrganizer)
         {
             dto.CanViewBracket = false;
             dto.ParticipantTeams = await _uow.Repository<Registration>().Query()
@@ -59,22 +60,22 @@ public class BracketViewService : IBracketViewService
             dto.Participants = dto.ParticipantTeams.Select(p => p.Name).ToList();
             dto.MaxTeams = t.MaxTeams;
             var count = dto.ParticipantTeams.Count;
-            dto.Notice = DateTime.UtcNow < t.RegCloseAt
+            dto.Notice = nodes.Count > 0 ? BracketGate.HiddenNotice
+                : DateTime.UtcNow < t.RegCloseAt
                 ? $"Giải đang nhận đăng ký đến {t.RegCloseAt.AddHours(7):HH:mm dd/MM/yyyy} ({count}/{t.MaxTeams} đội đã được duyệt). Nhánh đấu được sinh sau khi đóng đăng ký."
                 : count < TournamentLifecycle.MinTeams(t.Format, t.MaxTeams)
                     ? $"Đã đóng đăng ký nhưng mới có {count}/{t.MaxTeams} đội được duyệt — cần ít nhất {TournamentLifecycle.MinTeams(t.Format, t.MaxTeams)} đội (hơn một nửa số suất) để khai mạc. Ban tổ chức sẽ gia hạn đăng ký hoặc hủy giải."
                     : $"Đã đóng đăng ký với {count}/{t.MaxTeams} đội. Ban tổ chức đang chuẩn bị nhánh đấu; sơ đồ sẽ hiện ở đây ngay khi được sinh (khai mạc {t.StartAt.AddHours(7):HH:mm dd/MM/yyyy}).";
-            dto.Version = Hash("participants|" + string.Join("|", dto.Participants));
+            dto.Version = Hash("participants|" + dto.Notice + "|" + string.Join("|", dto.Participants));
             return dto;
         }
 
-        // Nhánh đã sinh thì MỌI vai trò đều xem cùng một sơ đồ; chỉ BTC của giải có nút đổi chỗ/khóa
-        // (API swap/lock/unlock tự kiểm OrganizerAccountId), người khác chỉ đọc.
+        // Nhánh đã khóa thì MỌI vai trò đều xem cùng một sơ đồ; chỉ BTC của giải có nút đổi chỗ/khóa
+        // (API swap/lock/unlock tự kiểm OrganizerAccountId), người khác chỉ đọc. Nhánh nháp chỉ BTC tới được đây.
         dto.CanViewBracket = true;
         if (!dto.IsLocked)
-            dto.Notice = isOrganizer
-                ? "Nhánh chưa khóa: mọi người đang xem bản tạm này (chỉ đọc). Bấm \"Đổi chỗ đội\" để kéo thả sắp xếp lại, xong thì \"Khóa nhánh\" để chốt."
-                : "Nhánh đấu tạm thời: Ban tổ chức chưa khóa nên các cặp đấu còn có thể thay đổi.";
+            dto.Notice = "Nhánh chưa khóa: chỉ Ban tổ chức thấy bản nháp này, người xem và các đội chưa thấy sơ đồ. "
+                + "Bấm \"Đổi chỗ đội\" để kéo thả sắp xếp lại, xong thì \"Khóa nhánh\" để công bố và gán trọng tài.";
 
         dto.HasGroupStage = nodes.Any(n => n.StageType == "GROUP");
         var knockout = nodes.Where(n => n.StageType == "KNOCKOUT").ToList();

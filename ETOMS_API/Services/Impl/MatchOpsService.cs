@@ -30,6 +30,8 @@ public class MatchOpsService : IMatchOpsService
             .Include(m => m.TeamA).Include(m => m.TeamB).Include(m => m.Tournament).ThenInclude(t => t.Game)
             .FirstOrDefaultAsync(m => m.MatchId == matchId);
         if (match is null) return null;
+        // Góp ý 19/12: trận thuộc nhánh nháp (chưa khóa) chưa công bố — chỉ BTC của giải mở được.
+        if (match.Tournament.BracketLockedAt is null && match.Tournament.OrganizerAccountId != viewerAccountId) return null;
 
         // Đội trưởng lấy từ TeamA/TeamB đã Include sẵn — không tốn thêm 2 câu SQL tới database ở xa.
         int? captainTeamId = !viewerAccountId.HasValue ? null
@@ -117,6 +119,7 @@ public class MatchOpsService : IMatchOpsService
         if (match.Match is null) return Result.Failure("Không tìm thấy trận đấu.", StatusCodes.Status404NotFound);
         if (match.ManageError is not null) return match.ManageError;
         var m = match.Match!;
+        if (m.Tournament.BracketLockedAt is null) return Result.Failure(BracketGate.NotLockedMessage, StatusCodes.Status409Conflict);
 
         if (m.Status != "PENDING" && m.Status != "READY")
             return Result.Failure("Trận không còn ở trạng thái chờ check-in.");
@@ -171,6 +174,7 @@ public class MatchOpsService : IMatchOpsService
         if (ctx.Role is not ("CAPTAIN_A" or "CAPTAIN_B"))
             return Result.Failure("Chỉ đội trưởng của hai đội trong trận mới điểm danh được.", StatusCodes.Status403Forbidden);
         var m = ctx.Match;
+        if (m.Tournament.BracketLockedAt is null) return Result.Failure(BracketGate.NotLockedMessage, StatusCodes.Status409Conflict);
         if (m.Status is not ("PENDING" or "READY"))
             return Result.Failure("Trận không còn ở giai đoạn điểm danh.");
         if (await _resultService.IsFrozenByUpstreamDisputeAsync(matchId))   // UC-30 A2
@@ -220,6 +224,7 @@ public class MatchOpsService : IMatchOpsService
         if (ctx is null) return Result.Failure("Không tìm thấy trận đấu.", StatusCodes.Status404NotFound);
         if (ctx.Role is not ("REFEREE" or "ORGANIZER"))
             return Result.Failure("Chỉ trọng tài hoặc Ban tổ chức mới nhập và sửa được mã phòng.", StatusCodes.Status403Forbidden);
+        if (ctx.Match.Tournament.BracketLockedAt is null) return Result.Failure(BracketGate.NotLockedMessage, StatusCodes.Status409Conflict);
         if (ctx.Match.Status is "VERIFIED" or "WALKOVER" or "CANCELLED")
             return Result.Failure("Trận đã kết thúc, không đổi thông tin phòng được nữa.");
         var m = ctx.Match;
@@ -554,6 +559,7 @@ public class MatchOpsService : IMatchOpsService
         if (match.Match is null) return Result.Failure("Không tìm thấy trận đấu.", StatusCodes.Status404NotFound);
         if (match.ManageError is not null) return match.ManageError;
         var m = match.Match!;
+        if (m.Tournament.BracketLockedAt is null) return Result.Failure(BracketGate.NotLockedMessage, StatusCodes.Status409Conflict);
 
         // Trận bị HỦY KẾT QUẢ sau phán quyết tranh chấp (VAR_RULING) vẫn xử tiếp được — không thì nhánh kẹt (mục 15, 23/11).
         if (m.Status is "VERIFIED" or "WALKOVER" || (m.Status == "CANCELLED" && m.ResultSource != "VAR_RULING"))
@@ -752,6 +758,8 @@ public class MatchOpsService : IMatchOpsService
         if (m is null) return Result.Failure("Không tìm thấy trận đấu.", StatusCodes.Status404NotFound);
         if (m.Status is "VERIFIED" or "CANCELLED" or "WALKOVER")
             return Result.Failure("Trận đã kết thúc, không thể bỏ cuộc.");
+        if (!await _uow.Repository<Tournament>().AnyAsync(t => t.TournamentId == m.TournamentId && t.BracketLockedAt != null))
+            return Result.Failure(BracketGate.NotLockedMessage, StatusCodes.Status409Conflict);
 
         var winnerTeamId = request.TeamId == m.TeamAid ? m.TeamBid : m.TeamAid;
         m.Status = "WALKOVER";

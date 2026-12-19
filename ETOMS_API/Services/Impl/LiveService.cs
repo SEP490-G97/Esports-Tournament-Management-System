@@ -149,6 +149,7 @@ public class LiveService : ILiveService
     private static string? ScoringClosedReason(Match m)
     {
         if (m.Tournament.Status == "CANCELLED") return "Giải đã hủy, tỉ số trực tiếp đã khóa.";
+        if (m.Tournament.BracketLockedAt is null) return BracketGate.NotLockedMessage;   // góp ý 19/12
         if (m.TeamAid is null || m.TeamBid is null) return "Trận chưa đủ hai đội, chưa nhập tỉ số được.";
         return m.Status switch
         {

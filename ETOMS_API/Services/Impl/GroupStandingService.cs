@@ -43,6 +43,9 @@ public class GroupStandingService : IGroupStandingService
 
         if (t.Format is not ("ROUND_ROBIN" or "HYBRID"))
             return State(board, "NOT_GROUP_FORMAT", "Giải đấu theo thể thức loại trực tiếp, không có vòng bảng.");
+        // Góp ý 19/12: nhánh nháp (chưa khóa) chỉ BTC thấy — bảng chia bảng cũng vậy.
+        if (!board.IsLocked && t.OrganizerAccountId != viewerAccountId)
+            return State(board, "NOT_LOCKED", BracketGate.HiddenNotice);
 
         var nodes = await _uow.Repository<BracketNode>().Query()
             .Where(n => n.TournamentId == tournamentId)

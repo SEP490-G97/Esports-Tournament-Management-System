@@ -318,6 +318,7 @@ public class TeamService : ITeamService
         var rows = await _uow.Repository<Match>().Query().AsNoTracking()
             .Where(m => (m.TeamAid == teamId || m.TeamBid == teamId) && m.TeamAid != null && m.TeamBid != null
                         && open.Contains(m.Status)
+                        && m.Tournament.BracketLockedAt != null   // góp ý 19/12: nhánh nháp chưa công bố
                         && m.Tournament.Status != "DRAFT" && m.Tournament.Status != "CANCELLED")
             .OrderBy(m => m.ScheduledAt == null).ThenBy(m => m.ScheduledAt).ThenBy(m => m.MatchId)
             .Take(10)
