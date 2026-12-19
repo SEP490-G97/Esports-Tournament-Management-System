@@ -24,6 +24,7 @@
         return '<div class="manual-row d-flex align-items-center gap-2" data-team="' + t.teamId + '" style="background:var(--panel-2);border-radius:10px;padding:9px 12px">' +
             '<span style="font-weight:800;color:var(--cyan);width:22px">' + (idx + 1) + '</span>' +
             '<span class="flex-grow-1">' + Ui.escapeHtml(t.name) + ' [' + Ui.escapeHtml(t.tag) + ']</span>' +
+            '<span class="elo-chip" title="' + Ui.escapeHtml(t.tierLabel || '') + '">Elo ' + Number(t.elo) + '</span>' +
             '<button type="button" class="btn btn-ghost" style="padding:4px 9px" data-move="-1">▲</button>' +
             '<button type="button" class="btn btn-ghost" style="padding:4px 9px" data-move="1">▼</button>' +
             '</div>';
@@ -52,6 +53,23 @@
         });
     }
 
+    // 19/12: bảng Elo các đội đã duyệt — đúng số liệu hệ thống dùng khi "Bốc thăm ngẫu nhiên" (bốc trong từng bậc Elo).
+    function eloPanelHtml(teams) {
+        if (!teams.length) return '';
+        var allNew = teams.every(function (t) { return !t.matchesPlayed; }) || teams.every(function (t) { return t.elo === teams[0].elo; });
+        var rows = teams.slice().sort(function (a, b) { return b.elo - a.elo || a.seedRank - b.seedRank; }).map(function (t, i) {
+            return '<tr><td>' + (i + 1) + '</td><td>' + Ui.escapeHtml(t.name) + ' <span class="text-muted-2">[' + Ui.escapeHtml(t.tag) + ']</span></td>' +
+                '<td><span class="tier-chip tier-' + (allNew ? 'none' : Number(t.tier)) + '">' + Ui.escapeHtml(t.tierLabel) + '</span></td>' +
+                '<td class="text-end"><b>' + Number(t.elo) + '</b></td><td class="text-end">' + Number(t.matchesPlayed) + '</td></tr>';
+        }).join('');
+        return '<details class="elo-panel" id="eloPanel" open><summary>Elo các đội đã duyệt (' + teams.length + ')</summary>' +
+            '<p class="hint">' + (allNew ? 'Các đội đang bằng Elo (chưa có trận nào được tính) nên chưa chia bậc: bốc thăm là ngẫu nhiên hoàn toàn.'
+                : 'Bốc thăm ngẫu nhiên trong từng bậc theo Elo: vòng đầu Kim cương gặp Bạc, Bạch kim gặp Vàng; hai đội Kim cương gặp nhau muộn nhất.') +
+            ' Elo tính từ các trận đã có kết quả của cùng tựa game (khởi điểm 1000).</p>' +
+            '<div class="table-wrap"><table class="table-etoms elo-table"><thead><tr><th>#</th><th>Đội</th><th>Bậc</th><th class="text-end">Elo</th><th class="text-end">Trận</th></tr></thead>' +
+            '<tbody>' + rows + '</tbody></table></div></details>';
+    }
+
     function generateFormHtml(tree, teams) {
         var manualRows = teams.map(function (t, i) { return manualRowHtml(t, i); }).join('');
         // Còn nhận đăng ký thì chưa sinh nhánh (UC-20: đóng đăng ký rồi mới sinh) — máy chủ cũng chặn.
@@ -76,6 +94,7 @@
             '<option value="BY_RANKING">Theo thứ tự duyệt đơn</option>' +
             '<option value="MANUAL">Thủ công (sắp xếp tay)</option>' +
             '</select></div>' +
+            eloPanelHtml(teams) +
             '<div id="manualBox" style="display:none">' +
             '<div class="hint mb-2">Dùng nút ▲▼ để sắp xếp thứ tự hạt giống (1 = hạt giống cao nhất).</div>' +
             '<div id="manualList" class="d-grid gap-2 mb-3">' + manualRows + '</div></div>' +
@@ -199,6 +218,7 @@
         if (seedSelect) {
             seedSelect.addEventListener('change', function () {
                 document.getElementById('manualBox').style.display = seedSelect.value === 'MANUAL' ? 'block' : 'none';
+                var ep = document.getElementById('eloPanel'); if (ep) ep.open = seedSelect.value === 'RANDOM_DRAW';
             });
             wireManualList(document.getElementById('manualList'));
         }

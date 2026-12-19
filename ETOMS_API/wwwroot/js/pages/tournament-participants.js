@@ -11,11 +11,13 @@
             : p.disqualified ? '<span class="badge badge-danger">Bị loại</span>'
             : p.placementLabel ? '<span class="badge badge-gold">' + esc(p.placementLabel) + '</span>'
             : p.finalRank ? '<span class="badge badge-soft">Hạng ' + Number(p.finalRank) + '</span>' : '';
+        // 19/12: Elo nhỏ cạnh tên đội (tính từ các trận đã có kết quả của cùng tựa game; chưa có trận thì khởi điểm 1000)
+        var elo = p.elo == null ? '' : '<span class="elo-chip" title="' + (p.played ? 'Elo tính từ ' + Number(p.played) + ' trận đã có kết quả của tựa game này' : 'Chưa có trận nào được tính, Elo khởi điểm') + '">Elo ' + Number(p.elo) + '</span>';
         return '<a class="member-card part-row' + (p.disqualified ? ' is-out' : '') + '" href="/team/details.html?id=' + Number(p.teamId) + '">' +
             '<span class="part-no">' + (waiting ? '' : index + 1) + '</span>' +
             '<span class="team-logo">' + logo + '</span>' +
             '<span class="grow"><span class="nm">' + esc(p.name) + '</span><span class="rl">[' + esc(p.tag) + ']</span></span>' +
-            rank + '</a>';
+            elo + rank + '</a>';
     }
 
     function emptyText(status) {

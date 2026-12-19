@@ -196,7 +196,7 @@ public sealed class TournamentDirectoryService : ITournamentDirectoryService
     public async Task<Result<TournamentParticipantsDto>> GetParticipantsAsync(int tournamentId, int? viewerAccountId, CancellationToken ct)
     {
         var t = await _db.Tournaments.AsNoTracking().Where(x => x.TournamentId == tournamentId)
-            .Select(x => new { x.Name, x.Status, x.OrganizerAccountId, x.MaxTeams })
+            .Select(x => new { x.Name, x.Status, x.OrganizerAccountId, x.MaxTeams, x.GameId })
             .FirstOrDefaultAsync(ct);
         if (t is null || !Visible(t.Status, t.OrganizerAccountId, viewerAccountId))
             return Result.Failure<TournamentParticipantsDto>(NotFoundMessage, StatusCodes.Status404NotFound);
@@ -210,6 +210,11 @@ public sealed class TournamentDirectoryService : ITournamentDirectoryService
             })
             .ToListAsync(ct);
 
+        // 19/12: Elo từng đội (cùng cách tính với lúc chia nhánh) — hiện nhỏ cạnh tên đội.
+        var elo = rows.Count == 0 ? new Dictionary<int, (int Elo, int Played)>() : await TeamElo.ComputeAsync(_db.Matches, t.GameId);
+        int EloOf(int teamId) => elo.TryGetValue(teamId, out var e) ? e.Elo : TeamElo.Start;
+        int PlayedOf(int teamId) => elo.TryGetValue(teamId, out var e) ? e.Played : 0;
+
         static string? Placement(string p) => p switch
         {
             "CHAMPION" => "Vô địch", "RUNNER_UP" => "Á quân", "THIRD" => "Hạng ba", _ => null
@@ -219,11 +224,11 @@ public sealed class TournamentDirectoryService : ITournamentDirectoryService
         var approved = rows.Where(r => r.Status == "APPROVED" || r.Status == "DISQUALIFIED")
             // Giải đã có thứ hạng thì xếp theo hạng; chưa có thì theo thứ tự được duyệt.
             .OrderBy(r => r.Status == "DISQUALIFIED").ThenBy(r => r.FinalRank ?? int.MaxValue).ThenBy(r => r.ReviewedAt).ThenBy(r => r.Name)
-            .Select(r => new ParticipantDto(r.TeamId, r.Name, r.Tag, r.LogoUrl, null, r.FinalRank, Placement(r.FinalPlacement), r.Status == "DISQUALIFIED"))
+            .Select(r => new ParticipantDto(r.TeamId, r.Name, r.Tag, r.LogoUrl, null, r.FinalRank, Placement(r.FinalPlacement), r.Status == "DISQUALIFIED", EloOf(r.TeamId), PlayedOf(r.TeamId)))
             .ToList();
         var waitlisted = rows.Where(r => r.Status == "WAITLISTED")
             .OrderBy(r => r.WaitlistPosition ?? int.MaxValue).ThenBy(r => r.Name)
-            .Select(r => new ParticipantDto(r.TeamId, r.Name, r.Tag, r.LogoUrl, r.WaitlistPosition, null, null))
+            .Select(r => new ParticipantDto(r.TeamId, r.Name, r.Tag, r.LogoUrl, r.WaitlistPosition, null, null, false, EloOf(r.TeamId), PlayedOf(r.TeamId)))
             .ToList();
 
         return Result<TournamentParticipantsDto>.Success(new TournamentParticipantsDto(tournamentId, t.Name, t.MaxTeams, approved, waitlisted, t.Status));
