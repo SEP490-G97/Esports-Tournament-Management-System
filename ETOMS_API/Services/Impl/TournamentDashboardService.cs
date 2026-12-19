@@ -52,11 +52,13 @@ public class TournamentDashboardService : ITournamentDashboardService
     private async Task FillRegistrationsAsync(TournamentDashboardDto dto, int tournamentId)
     {
         // Đơn nháp chỉ đội trưởng thấy nên không tính.
-        var counts = await _uow.Repository<Registration>().Query()
+        // 19/12: một lượt đọc thay cho hai (đếm theo trạng thái + danh sách chờ duyệt) — database ở xa, mỗi lượt ~150 ms.
+        // Mỗi giải chỉ vài chục tới vài trăm đơn nên đọc gọn rồi đếm trong RAM.
+        var rows = await _uow.Repository<Registration>().Query()
             .Where(r => r.TournamentId == tournamentId && r.Status != "DRAFT")
-            .GroupBy(r => r.Status)
-            .Select(g => new { Status = g.Key, Count = g.Count() })
+            .Select(r => new { r.RegistrationId, r.Status, r.SubmittedAt, TeamName = r.Team.Name })
             .ToListAsync();
+        var counts = rows.GroupBy(r => r.Status).Select(g => new { Status = g.Key, Count = g.Count() }).ToList();
 
         int CountOf(string status) => counts.FirstOrDefault(c => c.Status == status)?.Count ?? 0;
 
@@ -69,26 +71,39 @@ public class TournamentDashboardService : ITournamentDashboardService
             .Select(c => new DashboardCountDto { Label = StatusText.Registration(c.Status), Count = c.Count })
             .ToList();
 
-        dto.PendingRegistrations = await _uow.Repository<Registration>().Query()
-            .Where(r => r.TournamentId == tournamentId && r.Status == "PENDING")
+        dto.PendingRegistrations = rows
+            .Where(r => r.Status == "PENDING")
             .OrderBy(r => r.SubmittedAt)
             .Take(ListLimit)
             .Select(r => new DashboardRegistrationDto
             {
                 RegistrationId = r.RegistrationId,
-                TeamName = r.Team.Name,
+                TeamName = r.TeamName,
                 SubmittedAt = r.SubmittedAt
             })
-            .ToListAsync();
+            .ToList();
     }
 
     private async Task FillMatchesAsync(TournamentDashboardDto dto, int tournamentId)
     {
-        var counts = await _uow.Repository<Match>().Query()
+        // 19/12: một lượt đọc thay cho ba (đếm theo trạng thái, trận đang điểm danh, trận hôm nay).
+        var all = await _uow.Repository<Match>().Query()
             .Where(m => m.TournamentId == tournamentId)
-            .GroupBy(m => m.Status)
-            .Select(g => new { Status = g.Key, Count = g.Count() })
+            .Select(m => new
+            {
+                m.MatchId,
+                m.Status,
+                m.CheckInOpenAt,
+                m.ScheduledAt,
+                m.TeamAid,
+                m.TeamBid,
+                m.TeamAcheckedInAt,
+                m.TeamBcheckedInAt,
+                TeamA = m.TeamA != null ? m.TeamA.Name : null,
+                TeamB = m.TeamB != null ? m.TeamB.Name : null
+            })
             .ToListAsync();
+        var counts = all.GroupBy(m => m.Status).Select(g => new { Status = g.Key, Count = g.Count() }).ToList();
 
         dto.TotalMatches = counts.Sum(c => c.Count);
         dto.MatchesByStatus = counts
@@ -97,11 +112,9 @@ public class TournamentDashboardService : ITournamentDashboardService
             .ToList();
 
         var now = DateTime.UtcNow;
-        var checkIns = await _uow.Repository<Match>().Query()
-            .Where(m => m.TournamentId == tournamentId
-                && m.CheckInOpenAt != null && m.CheckInOpenAt <= now && m.ScheduledAt > now)
-            .Select(m => new { m.TeamAid, m.TeamBid, m.TeamAcheckedInAt, m.TeamBcheckedInAt })
-            .ToListAsync();
+        var checkIns = all
+            .Where(m => m.CheckInOpenAt != null && m.CheckInOpenAt <= now && m.ScheduledAt > now)
+            .ToList();
 
         dto.CheckInMatchCount = checkIns.Count;
         dto.ExpectedTeamCount = checkIns.Sum(m => (m.TeamAid is null ? 0 : 1) + (m.TeamBid is null ? 0 : 1));
@@ -109,19 +122,11 @@ public class TournamentDashboardService : ITournamentDashboardService
 
         var dayStart = (now + VietnamOffset).Date - VietnamOffset;
         var dayEnd = dayStart.AddDays(1);
-        var today = await _uow.Repository<Match>().Query()
-            .Where(m => m.TournamentId == tournamentId && m.ScheduledAt >= dayStart && m.ScheduledAt < dayEnd)
-            .OrderBy(m => m.ScheduledAt)
+        var today = all
+            .Where(m => m.ScheduledAt >= dayStart && m.ScheduledAt < dayEnd)
+            .OrderBy(m => m.ScheduledAt).ThenBy(m => m.MatchId)
             .Take(ListLimit)
-            .Select(m => new
-            {
-                m.MatchId,
-                TeamA = m.TeamA != null ? m.TeamA.Name : null,
-                TeamB = m.TeamB != null ? m.TeamB.Name : null,
-                m.ScheduledAt,
-                m.Status
-            })
-            .ToListAsync();
+            .ToList();
 
         dto.TodayMatches = today.Select(m => new DashboardMatchDto
         {
@@ -168,6 +173,7 @@ public class TournamentDashboardService : ITournamentDashboardService
 
     private async Task FillPaymentsAsync(TournamentDashboardDto dto, int tournamentId)
     {
+        if (!dto.HasEntryFee) return;   // giải miễn phí không có minh chứng lệ phí — khỏi hỏi database (số liệu mặc định 0)
         var confirmed = await _uow.Repository<PaymentRecord>().Query()
             .Where(p => p.RecordKind == "PROOF" && p.IsCurrent
                 && p.Registration.TournamentId == tournamentId && p.Registration.PaymentStatus == "CONFIRMED")
