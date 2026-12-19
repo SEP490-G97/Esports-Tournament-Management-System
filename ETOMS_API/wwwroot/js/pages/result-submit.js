@@ -113,7 +113,8 @@
             Array.from(form.querySelector('[name="evidenceFiles"]').files).forEach(function (f) { fd.append('evidenceFiles', f); });
             try {
                 var res = await Api.postForm('/api/matches/' + matchId + '/result/submission', fd);
-                Ui.setFlash(res.message, 'success');
+                // 19/12: báo cáo lệch nhau → trận chuyển sang tranh chấp: báo bằng màu đỏ, không dùng màu xanh "thành công".
+                Ui.setFlash(res.message, /chưa khớp|tranh chấp/i.test(res.message || '') ? 'danger' : 'success');
                 location.href = '/result/evidence.html?matchId=' + matchId;
             } catch (err) {
                 Ui.applyFieldErrors(form, err.fieldErrors);
