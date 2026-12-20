@@ -7,6 +7,15 @@
     var searchSeq = 0;
 
     function esc(s) { return Ui.escapeHtml(s == null ? '' : String(s)); }
+
+    // 20/12: "Hủy" về đúng trang vừa đứng (thường là "Các đội của tôi"), như nút "← Quay lại"; mở thẳng trang này thì
+    // về "Các đội của tôi" (trước đây gắn cứng về danh sách đội tuyển công khai nên như bị văng ra ngoài).
+    var cancel = document.getElementById('cancelCreate');
+    if (cancel) cancel.addEventListener('click', function (e) {
+        var fromHere = false;
+        try { fromHere = !!document.referrer && new URL(document.referrer).origin === location.origin; } catch (err) { }
+        if (fromHere && history.length > 1) { e.preventDefault(); history.back(); }
+    });
     function gameId() { return parseInt(document.getElementById('GameId').value, 10) || 0; }
     function currentGame() { return games.find(function (g) { return g.gameId === gameId(); }) || null; }
     // Đội trưởng chiếm 1 chỗ: số người mời tối đa = chính thức + dự bị − 1 (cùng luật với máy chủ).
