@@ -350,6 +350,7 @@ public class StageTransitionService : IStageTransitionService
     // So với các nhóm hòa tính khi CHƯA áp quyết định: mỗi quyết định phải xếp đúng và đủ một nhóm hòa.
     private static string? InvalidDecision(Analysis undecided, AdvanceStageRequest? request)
     {
+        if (request?.Decisions?.Any(d => d is null) == true) return "Dữ liệu xếp hạng đội hòa không hợp lệ. Vui lòng tải lại trang rồi chọn lại.";
         foreach (var d in request?.Decisions ?? new List<TieDecisionDto>())
         {
             var group = undecided.Groups.FirstOrDefault(g => g.GroupLabel == d.GroupLabel);

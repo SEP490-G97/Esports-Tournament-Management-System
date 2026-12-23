@@ -147,5 +147,15 @@
         document.getElementById('editor-card').hidden = false;
         wireToolbar(editor);
         wireSubmit(editor, rulebook.tournamentName);
+        // Thời gian thực: KHÔNG vẽ lại vùng soạn (mất chữ đang soạn). Chỉ khi người khác (BTC cùng đơn vị, tab khác) vừa lưu
+        // phiên bản mới hơn thì báo ngay — lưu tiếp sẽ bị máy chủ từ chối vì soạn trên bản cũ.
+        if (window.EtomsLive) EtomsLive.watch(null, async function () {
+            try {
+                var now = await Api.get('/api/tournaments/' + tournamentId + '/rulebook');
+                if (now.currentVersion > baseVersion)
+                    Ui.showAlert(document.getElementById('flash'), 'warning', 'Thể lệ vừa được lưu thành phiên bản ' + now.currentVersion +
+                        ' ở nơi khác. Sao chép phần đang soạn rồi tải lại trang để sửa trên bản mới nhất.');
+            } catch (e) { }
+        }, { whileTyping: true });
     });
 })();

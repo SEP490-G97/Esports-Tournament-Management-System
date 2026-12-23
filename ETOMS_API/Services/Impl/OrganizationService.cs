@@ -150,6 +150,10 @@ public sealed class OrganizationService : IOrganizationService
                 "Chỉ tài khoản Ban tổ chức được lập đơn vị tổ chức. Tuyển thủ hãy gửi yêu cầu làm Ban tổ chức ở trang Hồ sơ cá nhân.",
                 StatusCodes.Status403Forbidden);
         }
+        // Mỗi BTC một đơn vị — áp cho cả NGƯỜI LẬP (trước 23/12 chỉ kiểm người cùng lập nên chủ nhiệm đơn vị A vẫn lập được đơn vị B).
+        var creatorOrg = await OtherOrganizationNameAsync(creatorAccountId, null, cancellationToken);
+        if (creatorOrg is not null)
+            return Result.Failure<OrganizationCreatedResponse>($"Bạn đã thuộc đơn vị \"{creatorOrg}\". {OneOrgRule}", StatusCodes.Status409Conflict);
 
         var contactPhone = PhoneNumber.Normalize(request.ContactPhone);
         if (!PhoneNumber.IsValid(contactPhone))
@@ -158,9 +162,17 @@ public sealed class OrganizationService : IOrganizationService
         var (logoUrl, logoError) = await ResolveLogoAsync(request.LogoUrl, null, cancellationToken);
         if (logoError is not null) return Result<OrganizationCreatedResponse>.FieldFailure(nameof(request.LogoUrl), logoError);
 
+        // Tên đơn vị là duy nhất (UQ_Organization_Name, không phân biệt hoa/thường). Trước 23/12 không kiểm → đặt trùng tên là
+        // SaveChanges ném lỗi SQL (Visual Studio dừng, người dùng thấy lỗi 500). Nay báo ngay dưới ô Tên.
+        var orgName = TournamentNameRule.Normalize(request.Name);
+        if (orgName.Length == 0)
+            return Result<OrganizationCreatedResponse>.FieldFailure(nameof(request.Name), "Nhập tên hiển thị của đơn vị.");
+        if (await OrganizationNameTakenAsync(orgName, 0, cancellationToken))
+            return Result<OrganizationCreatedResponse>.FieldFailure(nameof(request.Name), OrganizationNameTaken);
+
         var organization = new Organization
         {
-            Name = request.Name.Trim(),
+            Name = orgName,
             OrganizationType = type,
             ParentOrganization = NormalizeOptional(request.ParentOrganization),
             ContactEmail = NormalizeOptional(request.ContactEmail),
@@ -196,7 +208,12 @@ public sealed class OrganizationService : IOrganizationService
                 IsRead = false,
                 SentAt = DateTime.UtcNow
             });
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        try { await _unitOfWork.SaveChangesAsync(cancellationToken); }
+        catch (DbUpdateException)
+        {
+            // Hai người đăng ký cùng một tên đúng cùng lúc: khóa duy nhất của DB chặn người thứ hai.
+            return Result<OrganizationCreatedResponse>.FieldFailure(nameof(request.Name), OrganizationNameTaken);
+        }
 
         return Result.Success(
             new OrganizationCreatedResponse(
@@ -364,6 +381,30 @@ public sealed class OrganizationService : IOrganizationService
             organization.CreatedAt,
             RequiredDocumentTypes[organization.OrganizationType],
             documents));
+    }
+
+    // Hồ sơ của MỘT đơn vị (loại giấy tờ bắt buộc + giấy tờ đã tải) — trang Tạo hồ sơ dùng để làm tiếp bước 2 sau khi tải lại
+    // trang (trước 23/12 F5 ở bước 2 là mất chỗ bổ sung giấy tờ, vì không trang nào khác cho tải giấy tờ).
+    public async Task<Result<OrganizationReviewResponse>> GetDossierAsync(int organizationId, CancellationToken cancellationToken)
+    {
+        var organization = await _unitOfWork.Repository<Organization>().Query().AsNoTracking()
+            .FirstOrDefaultAsync(item => item.OrganizationId == organizationId, cancellationToken);
+        if (organization is null)
+            return Result.Failure<OrganizationReviewResponse>("Không tìm thấy đơn vị tổ chức.", StatusCodes.Status404NotFound);
+        var documents = await _unitOfWork.Repository<Attachment>().Query().AsNoTracking()
+            .Where(item => item.OwnerType == OrganizationOwnerType && item.OwnerId == organizationId)
+            .OrderBy(item => item.UploadedAt)
+            .ToListAsync(cancellationToken);
+        return Result.Success(new OrganizationReviewResponse(
+            organization.OrganizationId,
+            organization.Name,
+            organization.OrganizationType,
+            organization.Status,
+            OrganizationStatusLabel(organization.Status),
+            organization.ReviewReason,
+            organization.CreatedAt,
+            RequiredDocumentTypes[organization.OrganizationType],
+            documents.Select(document => ToDocumentResponse(document, organization.OrganizationType)).ToArray()));
     }
 
     public async Task<Result<IReadOnlyList<OrganizationReviewResponse>>> GetReviewQueueAsync(
@@ -588,7 +629,12 @@ public sealed class OrganizationService : IOrganizationService
             IsRead = false,
             SentAt = DateTime.UtcNow
         });
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        // Bấm mời 2 lần / 2 người cùng mời một tài khoản: UX_OrganizationMember_Current chặn lần sau → báo, không ném lỗi SQL.
+        try { await _unitOfWork.SaveChangesAsync(cancellationToken); }
+        catch (DbUpdateException)
+        {
+            return Result<OrganizationMemberResponse>.FieldFailure("Email", "Tài khoản này vừa được mời hoặc đã ở trong đơn vị.");
+        }
 
         return Result.Success(new OrganizationMemberResponse(
             member.OrganizationMemberId,
@@ -813,11 +859,23 @@ public sealed class OrganizationService : IOrganizationService
             return Result.Failure("Tài khoản này hiện đã là chủ nhiệm.", StatusCodes.Status409Conflict);
         }
 
-        currentChair.Role = "TOURNAMENT_OPERATOR";
-        nextChair.Role = "CHAIR";
-        members.Update(currentChair);
-        members.Update(nextChair);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        // UX_OrganizationMember_Chair: mỗi đơn vị đúng MỘT chủ nhiệm đang hoạt động, DB kiểm sau TỪNG câu UPDATE. Lưu chung một lần
+        // thì EF sắp câu theo mã thành viên: người nhận có mã nhỏ hơn (vd bàn giao lại cho người lập đơn vị) được nâng TRƯỚC →
+        // hai chủ nhiệm → lỗi SQL (23/12). Nay hạ người cũ, lưu, rồi mới nâng người mới — cùng một giao dịch.
+        try
+        {
+            await using var tx = await _unitOfWork.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, cancellationToken);
+            currentChair.Role = "TOURNAMENT_OPERATOR";
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            nextChair.Role = "CHAIR";
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            await tx.CommitAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            // Hai người cùng bàn giao một lúc: người sau thấy đơn vị đã có chủ nhiệm mới.
+            return Result.Failure("Quyền chủ nhiệm vừa được bàn giao ở nơi khác. Tải lại trang để xem.", StatusCodes.Status409Conflict);
+        }
 
         return Result.Success("Đã bàn giao quyền chủ nhiệm đơn vị.");
     }
@@ -979,8 +1037,10 @@ public sealed class OrganizationService : IOrganizationService
             return Result.Failure("Chỉ chủ nhiệm đơn vị được sửa hồ sơ.", StatusCodes.Status403Forbidden);
         if (organization.Status != "PENDING")
             return Result.Failure("Hồ sơ đã được xét duyệt nên không sửa ở bước đăng ký nữa.", StatusCodes.Status409Conflict);
-        var name = (request.Name ?? "").Trim();
+        var name = TournamentNameRule.Normalize(request.Name);
         if (name.Length == 0) return Result.FieldFailure(nameof(request.Name), "Nhập tên hiển thị của đơn vị.");
+        if (await OrganizationNameTakenAsync(name, organizationId, cancellationToken))
+            return Result.FieldFailure(nameof(request.Name), OrganizationNameTaken);
         var phone = PhoneNumber.Normalize(request.ContactPhone);
         if (!PhoneNumber.IsValid(phone)) return Result.FieldFailure(nameof(request.ContactPhone), PhoneNumber.Message);
         var (logoUrl, logoError) = await ResolveLogoAsync(request.LogoUrl, organization.LogoUrl, cancellationToken);
@@ -994,9 +1054,17 @@ public sealed class OrganizationService : IOrganizationService
         organization.LogoUrl = logoUrl;
         organization.Description = NormalizeOptional(request.Description);
         _unitOfWork.Repository<Organization>().Update(organization);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        try { await _unitOfWork.SaveChangesAsync(cancellationToken); }
+        catch (DbUpdateException) { return Result.FieldFailure(nameof(request.Name), OrganizationNameTaken); }
         return Result.Success("Đã cập nhật thông tin đơn vị.");
     }
+
+    private const string OrganizationNameTaken = "Đã có đơn vị tổ chức mang tên này. Hãy đặt tên khác.";
+
+    // Tên đơn vị đã có ở đơn vị khác chưa (mọi trạng thái — khóa duy nhất của DB tính cả đơn vị bị từ chối / đình chỉ).
+    private Task<bool> OrganizationNameTakenAsync(string name, int exceptOrganizationId, CancellationToken ct)
+        => _unitOfWork.Repository<Organization>().Query()
+            .AnyAsync(o => o.OrganizationId != exceptOrganizationId && o.Name == name, ct);
 
     private async Task<Organization?> FindOrganizationAsync(int organizationId, CancellationToken cancellationToken)
         => await _unitOfWork.Repository<Organization>().Query()

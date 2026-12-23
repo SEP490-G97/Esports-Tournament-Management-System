@@ -167,6 +167,15 @@
         } catch (err) {
             if (err.status === 404) showEmpty('Không tìm thấy trận đấu', 'Trận không tồn tại.');
             else showEmpty('Không tải được kết quả cấm chọn', err.message);
+            return;
         }
+        // Thời gian thực: trọng tài / BTC nhập lượt cấm chọn ở máy khác → hai đội thấy ngay. Người đang soạn dở (bảng soạn
+        // khác kết quả đã lưu) thì không vẽ đè — lưu xong mới nhận bản mới.
+        if (window.EtomsLive) EtomsLive.watch(null, async function () {
+            if (board && JSON.stringify(draft) !== JSON.stringify(board.steps.map(function (s) {
+                return { action: s.action, side: s.side || 'A', gameMapId: s.gameMapId };
+            }))) return;
+            try { load((await Api.get('/api/matches/' + matchId + '/pick-ban')).data); } catch (e) { }
+        }, { guard: '#pickban-root' });
     });
 })();

@@ -213,5 +213,12 @@
         await loadRequests();
         if (location.hash === '#organizer-reissues') { var rs = document.getElementById('organizer-reissues'); if (rs) rs.scrollIntoView({ block: 'start' }); }
         if (location.hash === '#organizer-requests') document.getElementById('organizer-requests').scrollIntoView({ block: 'start' });
+        // Thời gian thực: đơn mới, tranh chấp mới, đơn vị chờ duyệt... → số việc cần xử lý và danh sách đơn tự cập nhật tại chỗ.
+        // Đang gõ ghi chú / email trong một đơn thì chờ gõ xong.
+        if (window.EtomsLive) EtomsLive.watch(['account:*', 'organization:*', 'tournament:*', 'contentitem:*', 'dispute:*', 'registration:*'], function () {
+            TASKS.concat(STATS).forEach(fill);
+            loadReissues();
+            return loadRequests();
+        }, { guard: '#organizer-requests' });
     });
 })();

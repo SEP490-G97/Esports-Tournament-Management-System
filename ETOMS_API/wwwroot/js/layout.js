@@ -535,8 +535,9 @@
         '/admin/games.html': ['game:*'],
         '/admin/game-rules.html': ['game:*', 'gameruleset:*', 'gamemap:*', 'gameposition:*'],
         '/admin/ads.html': ['systembanner:*', 'systemannouncement:*', 'promotionlink:*'],
-        '/admin/stats.html': ['tournament:*', 'account:*', 'team:*', 'match:*'],
-        '/profile/index.html': ['account:*', 'teammember:*']
+        '/admin/stats.html': ['tournament:*', 'account:*', 'team:*', 'match:*']
+        // /profile/index.html tự nghe đúng tài khoản của mình (profile.js) — trước 23/12 nghe 'account:*' nên ai đăng nhập
+        // (ghi LastLoginAt) cũng làm trang hồ sơ tự tải lại.
     };
     function topicHit(want, got) {
         return want.some(function (w) { return got.indexOf(w) >= 0; });
@@ -561,7 +562,15 @@
     var lastForm = null;
     function typedSinceSave() { return lastInputAt > ((Api.lastWriteAt && Api.lastWriteAt()) || 0); }
     // Form vừa gõ còn khác giá trị ban đầu (chưa gửi, chưa xóa) — tải lại / vẽ lại sẽ mất chữ.
-    function formDirtyNow() { return formDirty && typedSinceSave() && !!lastForm && document.contains(lastForm) && formDirtyIn(lastForm); }
+    // Vùng soạn thảo (thể lệ — contenteditable) không phải ô của form: gõ vào đó sau lần lưu gần nhất = đang soạn dở.
+    // Trước 23/12 chỉ xét form → BTC đang soạn thể lệ mà bấm ra ngoài (nút In đậm...) lúc có đội gửi đơn là trang tự tải lại, mất chữ.
+    var lastEditable = null, editableAt = 0;
+    function editableDirtyNow() {
+        return !!lastEditable && document.contains(lastEditable) && editableAt > ((Api.lastWriteAt && Api.lastWriteAt()) || 0);
+    }
+    function formDirtyNow() {
+        return editableDirtyNow() || (formDirty && typedSinceSave() && !!lastForm && document.contains(lastForm) && formDirtyIn(lastForm));
+    }
     var liveQueue = [], liveTimer = null, livePendingHidden = false;
     // Ô nhập trong vùng này đã bị sửa so với lúc vẽ (so với defaultValue) — vẽ lại sẽ mất chữ đang nhập.
     function formDirtyIn(root) {
@@ -575,8 +584,13 @@
             return el.value !== el.defaultValue;
         });
     }
+    function guardHasEditable(guard) {
+        var root = typeof guard === 'string' ? document.querySelector(guard) : guard;
+        return !!root && editableDirtyNow() && root.contains(lastEditable);
+    }
     function runWatcher(w, got) {
-        if (w.guard && typedSinceSave() && formDirtyIn(w.guard)) { retryLater(got); return; }   // đang điền dở form trong vùng: chờ xong rồi tự cập nhật
+        // Đang điền dở form / soạn dở thể lệ trong vùng: chờ xong rồi tự cập nhật.
+        if (w.guard && typedSinceSave() && (formDirtyIn(w.guard) || guardHasEditable(w.guard))) { retryLater(got); return; }
         if (!w.whileTyping && (focusEditing() || dialogOpen())) {
             liveQueue = got.concat(liveQueue); clearTimeout(liveTimer); liveTimer = setTimeout(flushLive, 1500); return;
         }
@@ -651,7 +665,13 @@
     }
     function initLiveUpdates() {
         restoreLiveScroll();
-        document.addEventListener('input', function (e) { lastInputAt = Date.now(); var f = e.target && e.target.closest && e.target.closest('form'); if (f) { formDirty = true; lastForm = f; } }, true);
+        document.addEventListener('input', function (e) {
+            lastInputAt = Date.now();
+            var t = e.target;
+            if (t && t.isContentEditable) { lastEditable = t.closest('[contenteditable="true"]') || t; editableAt = lastInputAt; }
+            var f = t && t.closest && t.closest('form');
+            if (f) { formDirty = true; lastForm = f; }
+        }, true);
         document.addEventListener('submit', function () { formDirty = false; }, true);
         document.addEventListener('visibilitychange', function () {
             if (!document.hidden && livePendingHidden) { livePendingHidden = false; flushLive(); }

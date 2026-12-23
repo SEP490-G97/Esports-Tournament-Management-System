@@ -112,7 +112,7 @@
     }
 
     // "Đơn vị của tôi" (Ban tổ chức): đơn vị đang tham gia, đơn vị chờ duyệt, lời mời chờ chấp nhận.
-    async function loadMine() {
+    async function loadMine(quiet) {
         var section = document.getElementById('my-orgs');
         var root = document.getElementById('my-orgs-list');
         section.hidden = false;
@@ -156,7 +156,7 @@
                 }
             });
         });
-        if (Ui.qs('mine')) section.scrollIntoView({ block: 'start' });
+        if (Ui.qs('mine') && !quiet) section.scrollIntoView({ block: 'start' });
     }
 
     async function loadReviewQueue(reviewerId) {
@@ -186,5 +186,13 @@
         } catch (error) {
             showFailure(error, 'Không thể tải hàng đợi xét duyệt.');
         }
+        // Thời gian thực: đơn vị mới được duyệt / đình chỉ, lời mời mới, thành viên đổi → danh sách tự cập nhật tại chỗ.
+        if (window.EtomsLive) EtomsLive.watch(['organization:*', 'organizationmember:*'], async function () {
+            try {
+                await loadPublicOrganizations();
+                if (!document.getElementById('my-orgs').hidden) await loadMine(true);
+                if (!document.getElementById('review-section').hidden && me) await loadReviewQueue(Number(me.userId));
+            } catch (e) { }
+        }, { guard: '#review-section' });
     });
 })();

@@ -158,21 +158,31 @@
         document.getElementById('ohub-sort').addEventListener('change', function (e) { setState({ sort: e.target.value }, true); });
     }
 
+    // Tải danh sách giải của tôi + điền ô lọc tựa game (giữ lựa chọn đang chọn).
+    async function loadAll() {
+        var res = await Api.get('/api/organizer/tournaments');
+        all = Array.isArray(res) ? res : (res.data || []);
+        var games = Array.from(new Set(all.map(function (t) { return t.gameTitle; }))).sort(function (a, b) { return a.localeCompare(b, 'vi'); });
+        document.getElementById('ohub-game').innerHTML = '<option value="">Mọi tựa game</option>' +
+            games.map(function (g) { return '<option value="' + esc(g) + '">' + esc(g) + '</option>'; }).join('');
+        render();
+    }
+
     document.addEventListener('DOMContentLoaded', async function () {
         var me = await Ui.requireAuth(['ORGANIZER']);
         if (!me) return;
         Ui.consumeFlash(flash);
         try {
-            var res = await Api.get('/api/organizer/tournaments');
-            all = Array.isArray(res) ? res : (res.data || []);
-            var games = Array.from(new Set(all.map(function (t) { return t.gameTitle; }))).sort(function (a, b) { return a.localeCompare(b, 'vi'); });
-            document.getElementById('ohub-game').innerHTML = '<option value="">Mọi tựa game</option>' +
-                games.map(function (g) { return '<option value="' + esc(g) + '">' + esc(g) + '</option>'; }).join('');
+            await loadAll();
             wireToolbar();
-            render();
         } catch (error) {
             root.innerHTML = '';
             Ui.showAlert(flash, 'danger', (error && error.message) || 'Không thể tải danh sách giải đấu.');
+            return;
         }
+        // Thời gian thực: đội gửi đơn, giải đổi giai đoạn, giải mới tạo ở tab khác → danh sách và số đếm tự đổi tại chỗ.
+        if (window.EtomsLive) EtomsLive.watch(['tournament:*', 'registration:*', 'match:*', 'dispute:*'], function () {
+            return loadAll().catch(function () { });
+        });
     });
 })();

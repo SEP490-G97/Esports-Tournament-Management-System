@@ -93,3 +93,35 @@ namespace ETOMS_API.DTOs.TournamentSetup
         public string Name { get; set; } = string.Empty;
     }
 }
+
+namespace ETOMS_API.DTOs.TournamentSetup
+{
+    // Mở lại trình tạo giải cho một bản nháp (/tournament-setup/index.html?id=…): F5 hoặc quay lại sau không mất dữ liệu.
+    public class SetupDraftDto
+    {
+        public int TournamentId { get; set; }
+        // Bước 1
+        public string Name { get; set; } = string.Empty;
+        public string? Description { get; set; }
+        public int GameId { get; set; }
+        public int? OrganizationId { get; set; }
+        public string Format { get; set; } = string.Empty;
+        public int? GroupCount { get; set; }
+        public int? AdvancePerGroup { get; set; }
+        public bool HasThirdPlaceMatch { get; set; }
+        public string? BannerUrl { get; set; }
+        // Bước 2 (giờ UTC)
+        public DateTime RegOpenAt { get; set; }
+        public DateTime RegCloseAt { get; set; }
+        public DateTime StartAt { get; set; }
+        public DateTime? EndAt { get; set; }
+        public int MaxTeams { get; set; }
+        // Bước 4
+        public decimal EntryFee { get; set; }
+        public string? BankAccountInfo { get; set; }
+        public string? PrizeStructure { get; set; }
+        // Bước 6
+        public bool RequireIdentityDocument { get; set; }
+        public bool RequireInGameName { get; set; }
+    }
+}

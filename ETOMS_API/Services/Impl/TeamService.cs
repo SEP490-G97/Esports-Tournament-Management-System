@@ -34,7 +34,9 @@ public class TeamService : ITeamService
     // lời mời + thông báo trong MỘT lần SaveChanges nên không bao giờ sinh đội dở dang.
     public async Task<Result<int>> CreateTeamAsync(CreateTeamRequest request, int captainAccountId)
     {
-        var name = request.Name.Trim();
+        // Gộp khoảng trắng thừa ("Rồng   Xanh " → "Rồng Xanh") để không lách luật tên trùng bằng dấu cách (23/12).
+        // Hoa/thường đã do collation _ci của DB coi là trùng (UQ_Team_Name).
+        var name = TournamentNameRule.Normalize(request.Name);
         var tag = request.Tag.Trim();
 
         // PermissionMatrix TEAM-01: chỉ tuyển thủ (trở thành đội trưởng) được tạo đội — BTC/Admin không.

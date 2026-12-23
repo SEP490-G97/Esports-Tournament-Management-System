@@ -27,7 +27,7 @@ public class TournamentPublishService : ITournamentPublishService
         var tournament = await _uow.Repository<Tournament>().GetByIdAsync(tournamentId);
         if (tournament is null) return null;
 
-        var checks = BuildChecks(tournament);
+        var checks = BuildChecks(tournament, await NameFreeAsync(tournament));
         var isPublished = tournament.Status == "PUBLISHED";
         var hasRegistration = isPublished && await HasRegistrationAsync(tournamentId);
 
@@ -77,7 +77,7 @@ public class TournamentPublishService : ITournamentPublishService
         if (tournament.Status != "DRAFT")
             return Result.Failure("Chỉ giải đang nháp mới xuất bản được.");
 
-        var missing = BuildChecks(tournament).Where(c => !c.IsOk).Select(c => c.Message).ToList();
+        var missing = BuildChecks(tournament, await NameFreeAsync(tournament)).Where(c => !c.IsOk).Select(c => c.Message).ToList();
         if (missing.Count > 0) return Result.Failure(string.Join(" ", missing));
 
         tournament.Status = "PUBLISHED";
@@ -114,8 +114,12 @@ public class TournamentPublishService : ITournamentPublishService
     private Task<bool> HasRegistrationAsync(int tournamentId)
         => _uow.Repository<Registration>().AnyAsync(r => r.TournamentId == tournamentId);
 
+    // Tên giải không trùng giải khác cùng tựa game (TournamentNameRule) — chặn cả bản nháp trùng có từ trước luật 23/12.
+    private async Task<bool> NameFreeAsync(Tournament t)
+        => !await TournamentNameRule.IsTakenAsync(_uow.Repository<Tournament>().Query(), t.Name, t.GameId, t.TournamentId);
+
     // Điều kiện xuất bản. Vòng bảng phải đủ cấu hình vì DB từ chối giải ngoài DRAFT thiếu số bảng.
-    private static List<PublishCheckDto> BuildChecks(Tournament t)
+    private static List<PublishCheckDto> BuildChecks(Tournament t, bool nameFree)
     {
         var hasRulebook = !string.IsNullOrWhiteSpace(t.RulebookContent) && RichTextSanitizer.HasText(t.RulebookContent);
         var timelineOrdered = t.RegOpenAt < t.RegCloseAt && t.RegCloseAt < t.StartAt;
@@ -129,6 +133,7 @@ public class TournamentPublishService : ITournamentPublishService
 
         return new List<PublishCheckDto>
         {
+            Check("NAME", "Tên giải", nameFree, TournamentNameRule.TakenMessage + " Đổi tên ở trang Sửa thông tin."),
             Check("RULEBOOK", "Thể lệ giải", hasRulebook, "Giải chưa có thể lệ. Hãy soạn thể lệ trước khi xuất bản."),
             Check("TIMELINE", "Mốc thời gian", timelineOrdered && timelineOpen,
                 timelineOrdered ? "Thời gian đăng ký đã qua. Hãy sửa lại lịch giải." : "Thời gian đóng đăng ký phải trước ngày khai mạc."),

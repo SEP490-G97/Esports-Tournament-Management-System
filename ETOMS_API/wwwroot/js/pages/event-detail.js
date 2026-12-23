@@ -35,7 +35,12 @@
     document.addEventListener('DOMContentLoaded', async function () {
         var id = Ui.qsInt('id');
         if (id === null) return empty('Không xác định được sự kiện', 'Đường dẫn thiếu mã sự kiện.');
-        try { render(await Api.get('/api/home/banners/' + id)); }
-        catch (err) { empty('Không xem được sự kiện', err.status === 404 ? 'Sự kiện không tồn tại, đã kết thúc hoặc chưa bắt đầu.' : (err.message || 'Lỗi tải dữ liệu.')); }
+        async function load() {
+            try { render(await Api.get('/api/home/banners/' + id)); }
+            catch (err) { empty('Không xem được sự kiện', err.status === 404 ? 'Sự kiện không tồn tại, đã kết thúc hoặc chưa bắt đầu.' : (err.message || 'Lỗi tải dữ liệu.')); }
+        }
+        await load();
+        // Thời gian thực: Admin sửa / gỡ sự kiện → trang tự cập nhật.
+        if (window.EtomsLive) EtomsLive.watch(['systembanner:' + id], load);
     });
 })();

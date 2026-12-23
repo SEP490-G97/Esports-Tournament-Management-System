@@ -66,6 +66,15 @@ public sealed class OrganizationsController : ApiControllerBase
             organizationId, documentType, file, _currentUser.UserId!.Value, cancellationToken));
     }
 
+    // GET api/organizations/{id}/documents — chủ nhiệm / Admin xem hồ sơ giấy tờ (organization-register.js làm tiếp bước 2).
+    [HttpGet("{organizationId:int}/documents")]
+    public async Task<IActionResult> GetDossier(int organizationId, CancellationToken cancellationToken)
+    {
+        var denied = await RequireChairOrAdminAsync(organizationId);
+        if (denied is not null) return denied;
+        return FromResult(await _organizationService.GetDossierAsync(organizationId, cancellationToken));
+    }
+
     [HttpGet("review-queue")]
     public async Task<IActionResult> GetReviewQueue(CancellationToken cancellationToken)
     {

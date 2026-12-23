@@ -30,5 +30,9 @@
   <ItemGroup>
     <ProjectReference Include="..\ETOMS_API\ETOMS_API.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Body mẫu cho HostileInputSweepTests (ghi lại từ một lần chạy đủ bộ test). -->
+    <None Include="Integration\Data\*.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 
 </Project>

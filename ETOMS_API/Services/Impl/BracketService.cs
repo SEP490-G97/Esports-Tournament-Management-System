@@ -130,11 +130,16 @@ public class BracketService : IBracketService
                     .SelectMany(g => g.OrderBy(_ => rng.Next())).Select(t => t.TeamId).ToList(), randomSeed, null);
             case "MANUAL":
                 var approvedIds = approved.Select(t => t.TeamId).ToHashSet();
-                if (request.ManualOrder is null || request.ManualOrder.Count != approved.Count || !request.ManualOrder.All(approvedIds.Contains))
-                    return (null, null, "Thứ tự thủ công không hợp lệ — phải đủ và đúng danh sách đội đã duyệt.");
+                // 23/12: đủ số lượng mà có đội lặp ([A, A, B, C]) cũng phải chặn — không thì một đội đá hai nhánh, một đội mất suất.
+                if (request.ManualOrder is null || request.ManualOrder.Count != approved.Count || !request.ManualOrder.All(approvedIds.Contains)
+                    || request.ManualOrder.Distinct().Count() != request.ManualOrder.Count)
+                    return (null, null, "Thứ tự thủ công không hợp lệ — phải đủ và đúng danh sách đội đã duyệt, mỗi đội đúng một lần.");
                 return (request.ManualOrder, null, null);
-            default: // BY_RANKING — theo thứ tự duyệt đơn
+            case "BY_RANKING": // theo thứ tự duyệt đơn
                 return (approved.Select(t => t.TeamId).ToList(), null, null);
+            default:
+                // 23/12: giá trị lạ trước đây đi thẳng xuống BracketNode.SeedingMethod → CHECK của DB chặn → lỗi khi lưu.
+                return (null, null, "Cách xếp hạt giống không hợp lệ. Hãy chọn: theo thứ tự duyệt đơn, bốc thăm ngẫu nhiên, theo Elo hoặc tự xếp tay.");
         }
     }
 

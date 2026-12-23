@@ -30,11 +30,18 @@ public sealed class LiveChangeInterceptor : SaveChangesInterceptor, IDbTransacti
     private readonly ConditionalWeakTable<DbContext, HashSet<string>> _pending = new();
     private readonly IHubContext<NotificationHub> _hub;
     private readonly ILogger<LiveChangeInterceptor> _log;
+    private readonly IServiceScopeFactory _scopes;
 
-    public LiveChangeInterceptor(IHubContext<NotificationHub> hub, ILogger<LiveChangeInterceptor> log)
+    // Trận → giải (một trận không bao giờ đổi giải). Báo cáo / tranh chấp / bằng chứng chỉ có MatchId — cần biết giải của trận
+    // để trang của GIẢI (bảng điều hành, quản lý, lịch) cũng tự cập nhật khi đội nộp báo cáo hay mở tranh chấp.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, int> MatchTournament = new();
+    private const string UnresolvedMatch = "?match:";   // dấu tạm trong danh sách chủ đề: trận chưa biết giải, tra khi phát
+
+    public LiveChangeInterceptor(IHubContext<NotificationHub> hub, ILogger<LiveChangeInterceptor> log, IServiceScopeFactory scopes)
     {
         _hub = hub;
         _log = log;
+        _scopes = scopes;
     }
 
     // Thời gian thực chỉ là phần phụ: lỗi ở đây (vd thực thể lạ) TUYỆT ĐỐI không được làm hỏng thao tác lưu → bắt hết, ghi log.
@@ -47,6 +54,9 @@ public sealed class LiveChangeInterceptor : SaveChangesInterceptor, IDbTransacti
     private void CollectCore(DbContext? ctx)
     {
         if (ctx is null) return;
+        // Trận đang được theo dõi trong lần lưu này (thường service vừa đọc trận để kiểm luật) → nhớ giải của nó.
+        foreach (var m in ctx.ChangeTracker.Entries<ETOMS_API.Models.Match>())
+            if (m.Entity.MatchId > 0 && m.Entity.TournamentId > 0) MatchTournament[m.Entity.MatchId] = m.Entity.TournamentId;
         HashSet<string>? topics = null;
         foreach (var e in ctx.ChangeTracker.Entries())
         {
@@ -65,6 +75,10 @@ public sealed class LiveChangeInterceptor : SaveChangesInterceptor, IDbTransacti
                 if (entry.CurrentValue is int cur && cur > 0) topics.Add(topic + ":" + cur);
                 if (e.State == EntityState.Modified && entry.OriginalValue is int old && old > 0) topics.Add(topic + ":" + old);
             }
+            // Dòng thuộc một trận nhưng không có cột giải (báo cáo, tranh chấp, bằng chứng, yêu cầu đổi người...): thêm giải của trận.
+            if (e.Metadata.FindProperty("TournamentId") is null && e.Metadata.FindProperty("MatchId") is not null
+                && e.Property("MatchId").CurrentValue is int matchId && matchId > 0)
+                topics.Add(MatchTournament.TryGetValue(matchId, out var tid) ? "tournament:" + tid : UnresolvedMatch + matchId);
         }
         if (topics is not null)
         {
@@ -101,8 +115,33 @@ public sealed class LiveChangeInterceptor : SaveChangesInterceptor, IDbTransacti
         AddNewKeys(ctx, topics);
         _pending.Remove(ctx);
         // Không chờ: phát chậm hay lỗi cũng không làm chậm / hỏng thao tác vừa lưu.
-        _ = _hub.Clients.All.SendAsync("changed", new { topics = topics.ToArray() }).ContinueWith(t =>
+        _ = SendAsync(topics).ContinueWith(t =>
             _log.LogWarning(t.Exception, "Phát tín hiệu dữ liệu thay đổi thất bại"), TaskContinuationOptions.OnlyOnFaulted);
+    }
+
+    // Phát "changed". Trận chưa biết giải (service đọc trận không theo dõi) thì tra 1 câu SQL bằng context riêng rồi mới phát.
+    private async Task SendAsync(HashSet<string> topics)
+    {
+        var unresolved = topics.Where(t => t.StartsWith(UnresolvedMatch, StringComparison.Ordinal)).ToList();
+        if (unresolved.Count > 0)
+        {
+            topics.ExceptWith(unresolved);
+            var ids = unresolved.Select(t => int.Parse(t.AsSpan(UnresolvedMatch.Length))).ToList();
+            try
+            {
+                using var scope = _scopes.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<ETOMS_API.Repositories.EtomsDbContext>();
+                var pairs = await db.Matches.AsNoTracking().Where(m => ids.Contains(m.MatchId))
+                    .Select(m => new { m.MatchId, m.TournamentId }).ToListAsync();
+                foreach (var p in pairs)
+                {
+                    MatchTournament[p.MatchId] = p.TournamentId;
+                    topics.Add("tournament:" + p.TournamentId);
+                }
+            }
+            catch (Exception ex) { _log.LogWarning(ex, "Không tra được giải của trận để phát thời gian thực"); }
+        }
+        await _hub.Clients.All.SendAsync("changed", new { topics = topics.ToArray() });
     }
 
     private void AddNewKeys(DbContext ctx, HashSet<string> topics)

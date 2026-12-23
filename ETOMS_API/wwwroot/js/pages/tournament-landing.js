@@ -3,6 +3,9 @@
     var tournamentId = Number(query.get('tournamentId'));
     var affiliateCode = (query.get('ref') || '').trim().toUpperCase();
     var flash = document.getElementById('landing-flash');
+    // API trả mã tiếng Anh (SINGLE_ELIMINATION, ONGOING…) — người xem trang chia sẻ phải thấy tiếng Việt.
+    var FORMAT_LABEL = { SINGLE_ELIMINATION: 'Loại trực tiếp', DOUBLE_ELIMINATION: 'Loại kép', ROUND_ROBIN: 'Vòng tròn', HYBRID: 'Vòng bảng rồi loại trực tiếp' };
+    var STATUS_LABEL = { DRAFT: 'Bản nháp', PUBLISHED: 'Sắp diễn ra', ONGOING: 'Đang diễn ra', COMPLETED: 'Đã kết thúc', CANCELLED: 'Đã hủy' };
 
     function formatDate(value) {
         return value ? Ui.fmtDateTime(value) : '—';
@@ -15,6 +18,26 @@
             return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null;
         } catch (_) {
             return null;
+        }
+    }
+
+    var shown = null;   // giải đang hiển thị — nút Chia sẻ đọc từ đây (gắn sự kiện một lần, không gắn lại mỗi lần vẽ)
+
+    // Nút "Chia sẻ giải": máy có hộp chia sẻ thì mở hộp, không thì sao chép liên kết.
+    async function shareTournament() {
+        if (!shown) return;
+        var shareUrl = new URL('/share/tournaments/' + shown.tournamentId +
+            (affiliateCode ? '?ref=' + encodeURIComponent(affiliateCode) : ''), location.origin).href;
+        try {
+            if (navigator.share) await navigator.share({ title: shown.name, text: shown.description || shown.name, url: shareUrl });
+            else {
+                await navigator.clipboard.writeText(shareUrl);
+                Ui.showAlert(flash, 'success', 'Đã sao chép liên kết giải đấu.');
+            }
+        } catch (error) {
+            if (error && error.name !== 'AbortError') {
+                Ui.showAlert(flash, 'danger', 'Không thể chia sẻ liên kết trên thiết bị này.');
+            }
         }
     }
 
@@ -63,12 +86,13 @@
             : 'Miễn phí';
         document.getElementById('landing-prize').textContent = data.prizeStructure || 'Ban tổ chức chưa công bố giải thưởng.';
         var details = document.getElementById('landing-details');
+        details.replaceChildren();   // render chạy lại khi tự cập nhật: xóa dòng cũ, không nhân đôi
         addDetail(details, 'Đơn vị tổ chức', data.organizingUnit);
         addDetail(details, 'Khu vực', data.region);
-        addDetail(details, 'Thể thức', data.format);
+        addDetail(details, 'Thể thức', FORMAT_LABEL[data.format] || data.format);
         addDetail(details, 'Địa điểm', data.isOnline ? 'Thi đấu trực tuyến' : (data.venue || 'Chưa công bố'));
         addDetail(details, 'Hạn đăng ký', formatDate(data.regCloseAt));
-        addDetail(details, 'Trạng thái', data.status);
+        addDetail(details, 'Trạng thái', STATUS_LABEL[data.status] || data.status);
         var sponsorRoot = document.getElementById('landing-sponsors');
         if (!data.sponsors.length) {
             sponsorRoot.textContent = 'Chưa có thông tin nhà tài trợ.';
@@ -110,33 +134,18 @@
             register.textContent = 'Đăng ký chưa mở';
         }
         register.setAttribute('aria-disabled', data.registrationOpen ? 'false' : 'true');
-        if (!data.registrationOpen) {
-            register.classList.remove('btn-primary');
-            register.classList.add('btn-ghost');
-        }
+        // Đổi được cả hai chiều: giải vừa mở đăng ký khi trang đang mở thì nút trở lại thành nút chính.
+        register.classList.toggle('btn-primary', !!data.registrationOpen);
+        register.classList.toggle('btn-ghost', !data.registrationOpen);
         document.getElementById('landing-qr').href =
             '/api/marketing/tournaments/' + data.tournamentId + '/qr.svg' +
             (affiliateCode ? '?code=' + encodeURIComponent(affiliateCode) : '');
-        document.getElementById('landing-share').addEventListener('click', async function () {
-            var shareUrl = new URL('/share/tournaments/' + data.tournamentId +
-                (affiliateCode ? '?ref=' + encodeURIComponent(affiliateCode) : ''), location.origin).href;
-            var shareData = { title: name, text: data.description || name, url: shareUrl };
-            try {
-                if (navigator.share) await navigator.share(shareData);
-                else {
-                    await navigator.clipboard.writeText(shareUrl);
-                    Ui.showAlert(flash, 'success', 'Đã sao chép liên kết giải đấu.');
-                }
-            } catch (error) {
-                if (error && error.name !== 'AbortError') {
-                    Ui.showAlert(flash, 'danger', 'Không thể chia sẻ liên kết trên thiết bị này.');
-                }
-            }
-        }, { once: true });
+        shown = { tournamentId: data.tournamentId, name: name, description: data.description };
         document.getElementById('landing-content').hidden = false;
     }
 
     document.addEventListener('DOMContentLoaded', async function () {
+        document.getElementById('landing-share').addEventListener('click', shareTournament);
         if (!Number.isInteger(tournamentId) || tournamentId <= 0) {
             Ui.showAlert(flash, 'danger', 'Liên kết thiếu mã giải đấu hợp lệ.');
             return;
@@ -150,6 +159,11 @@
             render(response.data);
         } catch (error) {
             Ui.showAlert(flash, 'danger', (error && error.message) || 'Không thể tải thông tin giải đấu.');
+            return;
         }
+        // Thời gian thực: số đội đăng ký, trạng thái giải, nhà tài trợ đổi → trang giới thiệu tự cập nhật.
+        if (window.EtomsLive) EtomsLive.watch(['tournament:' + tournamentId], async function () {
+            try { render((await Api.get('/api/marketing/tournaments/' + tournamentId)).data); } catch (e) { }
+        });
     });
 })();

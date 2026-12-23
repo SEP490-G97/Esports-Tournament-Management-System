@@ -129,10 +129,17 @@
             document.getElementById('public-match-history').innerHTML = '';
             return;
         }
+        await load(false);
+        // Thời gian thực: người chơi đổi hồ sơ / vào đội mới, trận vừa có kết quả → hồ sơ và lịch sử tự cập nhật tại chỗ.
+        if (window.EtomsLive) EtomsLive.watch(['account:' + accountId, 'teammember:*', 'match:*'], function () { return load(true); });
+    });
+
+    async function load(quiet) {
         var results = await Promise.allSettled([
             Api.get('/api/profiles/' + accountId + '/public'),
             Api.get('/api/profiles/' + accountId + '/match-history')
         ]);
+        if (quiet && results.some(function (r) { return r.status !== 'fulfilled'; })) return;   // lỗi lúc tự cập nhật: giữ nội dung cũ
         var history = results[1].status === 'fulfilled' ? (results[1].value.data || []) : [];
         if (results[0].status === 'fulfilled') {
             renderProfile(results[0].value.data, history);
@@ -146,5 +153,5 @@
             document.getElementById('public-match-history').innerHTML = '';
             Ui.showAlert(flash, 'danger', results[1].reason.message || 'Không thể tải lịch sử thi đấu.');
         }
-    });
+    }
 })();

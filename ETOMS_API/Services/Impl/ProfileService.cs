@@ -224,7 +224,15 @@ public sealed class ProfileService : IProfileService
             repository.Update(credential);
         }
 
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            // Bấm Lưu hai lần (hai tab): UX_PlayerCredential_Ign chặn bản ghi thứ hai.
+            return Result.Failure<CredentialResponse>("Tên trong game vừa được lưu ở nơi khác. Tải lại trang để xem.", StatusCodes.Status409Conflict);
+        }
         return Result.Success(ToCredentialResponse(credential), "Lưu tài khoản trong game thành công.");
     }
 

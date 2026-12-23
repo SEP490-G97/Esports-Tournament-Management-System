@@ -1,4 +1,4 @@
-﻿using ETOMS_API.DTOs.TournamentSetup;
+using ETOMS_API.DTOs.TournamentSetup;
 using ETOMS_API.Services.Interface;
 using Microsoft.AspNetCore.Mvc;
 
@@ -39,6 +39,15 @@ namespace ETOMS_API.Controllers
             if (denied is not null) return denied;
             await _setupService.UpdateStep1GeneralInfoAsync(id, _currentUser.UserId!.Value, dto);
             return Ok(new { Message = "Đã cập nhật thông tin giải.", TournamentId = id });
+        });
+
+        // Mở lại trình tạo giải cho bản nháp (trang tạo giải có ?id= trên địa chỉ: F5, hoặc bấm "Tiếp tục thiết lập").
+        [HttpGet("{id:int}")]
+        public Task<IActionResult> GetDraft(int id) => Guard(async () =>
+        {
+            var denied = await CheckCanManageAsync(id);
+            if (denied is not null) return denied;
+            return Ok(await _setupService.GetDraftAsync(id));
         });
 
         // Đơn vị tổ chức hiển thị cố định trên bước 1: tên tài khoản + đơn vị tổ chức đã duyệt tài khoản phụ trách.

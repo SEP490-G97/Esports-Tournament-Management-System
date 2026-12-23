@@ -317,6 +317,7 @@ public class BracketServiceTests : IDisposable
     [InlineData("missing")]
     [InlineData("stranger")]
     [InlineData("null")]
+    [InlineData("duplicate")]
     public async Task Generate_ManualOrderInvalid_Rejected(string kind)
     {
         Approve(5);
@@ -325,9 +326,10 @@ public class BracketServiceTests : IDisposable
         {
             "missing" => [Seed(1), Seed(2), Seed(3), Seed(4)],
             "stranger" => [Seed(1), Seed(2), Seed(3), Seed(4), outsider.TeamId],
+            "duplicate" => [Seed(1), Seed(1), Seed(2), Seed(3), Seed(4)],   // đủ 5 nhưng một đội hai lần, thiếu đội 5
             _ => null
         };
-        await AssertRejected(() => Generate("MANUAL", order), "Thứ tự thủ công không hợp lệ — phải đủ và đúng danh sách đội đã duyệt.");
+        await AssertRejected(() => Generate("MANUAL", order), "Thứ tự thủ công không hợp lệ — phải đủ và đúng danh sách đội đã duyệt, mỗi đội đúng một lần.");
     }
 
     // ===== LockBracketAsync =====

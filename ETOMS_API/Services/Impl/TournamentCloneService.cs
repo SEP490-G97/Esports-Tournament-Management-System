@@ -28,13 +28,15 @@ public class TournamentCloneService : ITournamentCloneService
         var gameActive = await _uow.Repository<Game>().AnyAsync(g => g.GameId == source.GameId && g.Status == "ACTIVE");
         if (!gameActive) return Result<int>.Failure("Tựa game của giải này đã ngừng hoạt động, không thể nhân bản.");
 
-        var name = request.Name.Trim();
+        var name = TournamentNameRule.Normalize(request.Name);
         if (name.Length == 0)
             return Result<int>.FieldFailure(nameof(request.Name), "Vui lòng nhập đầy đủ thông tin bắt buộc.");
         // Cùng luật với tạo giải (TournamentSetupService): 3–200 ký tự.
-        if (name.Length < 3)
+        if (name.Length is < 3 or > 200)
             return Result<int>.FieldFailure(nameof(request.Name), "Tên giải đấu phải từ 3 đến 200 ký tự.");
 
+        foreach (var (field, value) in new[] { (nameof(request.RegOpenAt), request.RegOpenAt!.Value), (nameof(request.RegCloseAt), request.RegCloseAt!.Value), (nameof(request.StartAt), request.StartAt!.Value) })
+            if (TournamentTimeline.Unreasonable(value)) return Result<int>.FieldFailure(field, TournamentTimeline.UnreasonableMessage);
         var regOpen = request.RegOpenAt!.Value.ToUniversalTime();
         var regClose = request.RegCloseAt!.Value.ToUniversalTime();
         var start = request.StartAt!.Value.ToUniversalTime();
@@ -60,8 +62,19 @@ public class TournamentCloneService : ITournamentCloneService
         clone.BracketLockedByAccountId = null;
         clone.CreatedAt = DateTime.UtcNow;
 
-        await _uow.Repository<Tournament>().AddAsync(clone);
-        await _uow.SaveChangesAsync();
+        // Giải nhân bản cùng tựa game với giải gốc nên phải đặt tên khác (TournamentNameRule), không giữ nguyên tên cũ.
+        await TournamentNameRule.Gate.WaitAsync();
+        try
+        {
+            if (await TournamentNameRule.IsTakenAsync(_uow.Repository<Tournament>().Query(), name, clone.GameId))
+                return Result<int>.FieldFailure(nameof(request.Name), TournamentNameRule.TakenMessage);
+            await _uow.Repository<Tournament>().AddAsync(clone);
+            await _uow.SaveChangesAsync();
+        }
+        finally
+        {
+            TournamentNameRule.Gate.Release();
+        }
 
         await CopyRulesetAsync(sourceTournamentId, clone.TournamentId);
         return Result<int>.Success(clone.TournamentId, "Đã nhân bản giải. Giải mới đang ở trạng thái nháp.");

@@ -139,7 +139,9 @@ public sealed partial class AdminGamesController : ControllerBase
         g.DefaultFormat = format;
         g.AllowedEvidenceTypes = extText;
         g.MaxEvidenceFileSizeMb = f.MaxEvidenceFileSizeMb;
-        await _db.SaveChangesAsync(ct);
+        // Hai Admin cùng thêm một game trùng tên / mã đúng cùng lúc: khóa duy nhất của DB chặn người sau → báo, không ném lỗi SQL.
+        try { await _db.SaveChangesAsync(ct); }
+        catch (DbUpdateException) { return Err("Tên hoặc mã viết tắt vừa được dùng cho game khác. Tải lại trang để xem.", field: "Title"); }
         // UC-43: mọi thay đổi danh mục game có trong nhật ký (cần GameId nên ghi sau khi lưu game).
         AuditTrail.Add(_db, User, isNew ? "GAME_CREATE" : "GAME_UPDATE", "GAME", g.GameId, before,
             $"{g.Title} ({g.ShortCode}); Starters={g.MinStarters}-{g.MaxStarters}; Subs={g.MaxSubstitutes}; Format={g.DefaultFormat}; Evidence={g.AllowedEvidenceTypes}/{g.MaxEvidenceFileSizeMb}MB");

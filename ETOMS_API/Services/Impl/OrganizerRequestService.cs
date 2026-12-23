@@ -283,7 +283,15 @@ public sealed class OrganizerRequestService : IOrganizerRequestService
         };
         _db.Accounts.Add(organizer);
         requester.OrganizerRequestStatus = "APPROVED";
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            // Hai quản trị viên (hoặc bấm hai lần) cùng cấp một email: UQ_Account_Email chặn bản thứ hai.
+            return Result<ApproveOrganizerResult>.FieldFailure("OrganizerEmail", "Email này vừa được dùng cho một tài khoản khác hoặc đơn vừa được duyệt. Tải lại trang để xem.");
+        }
 
         _db.AuditLogs.Add(new AuditLog
         {

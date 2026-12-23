@@ -76,6 +76,7 @@ public class MatchScheduleService : IMatchScheduleService
             return Result<MatchScheduleBoardDto>.Success(ToBoard(ctx), "Đã bỏ giờ của trận.");
         }
 
+        if (UnreasonableTime(scheduledAt.Value)) return Result<MatchScheduleBoardDto>.Failure(UnreasonableTimeMessage);
         var at = ToMinute(scheduledAt.Value.ToUniversalTime());
         if (previous == at) return Result<MatchScheduleBoardDto>.Success(ToBoard(ctx), "Trận đã có đúng giờ này.");
 
@@ -103,6 +104,7 @@ public class MatchScheduleService : IMatchScheduleService
             .ToList();
         if (round.Count == 0) return Result<ScheduleRoundResultDto>.Failure("Vòng này không có trận nào.");
 
+        if (UnreasonableTime(request.FirstAt!.Value)) return Result<ScheduleRoundResultDto>.Failure(UnreasonableTimeMessage);
         var result = new ScheduleRoundResultDto();
         var first = ToMinute(request.FirstAt!.Value.ToUniversalTime());
         var slot = 0;
@@ -458,6 +460,11 @@ public class MatchScheduleService : IMatchScheduleService
             Rounds = rounds
         };
     }
+
+    // 23/12 (bộ quét dữ liệu nhập bừa): giờ năm 0001 / 9999 cộng thêm khoảng cách giữa các trận làm tràn DateTime.
+    // Chặn sớm bằng một câu rõ ràng; giờ hợp lý nhưng ngoài thời gian giải vẫn do Validate báo từng trận.
+    private const string UnreasonableTimeMessage = "Giờ thi đấu không hợp lệ. Hãy chọn ngày giờ trong thời gian thi đấu của giải.";
+    private static bool UnreasonableTime(DateTime at) => at.Year < 2000 || at.Year > 2100;
 
     private static DateTime ToMinute(DateTime utc)
         => new(utc.Ticks - utc.Ticks % TimeSpan.TicksPerMinute, DateTimeKind.Utc);

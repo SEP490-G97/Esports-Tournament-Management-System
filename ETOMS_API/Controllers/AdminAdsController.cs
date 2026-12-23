@@ -365,7 +365,9 @@ public sealed class AdminAdsController : ControllerBase
         item.Status = status;
         if (status == "PUBLISHED") item.PublishedAt ??= now;
         item.UpdatedAt = now;
-        await _db.SaveChangesAsync(ct);
+        // Hai Admin cùng tạo mẫu đầu tiên của một loại: UX_ContentItem_Template chặn người sau → báo thay vì ném lỗi SQL.
+        try { await _db.SaveChangesAsync(ct); }
+        catch (DbUpdateException) { return Err("Mẫu loại này vừa được lưu ở nơi khác. Tải lại trang rồi sửa tiếp."); }
         return Ok(new { message = status == "PUBLISHED" ? $"Đã lưu mẫu \"{NotificationTypes[type]}\" và đang dùng cho email loại này." : $"Đã lưu mẫu \"{NotificationTypes[type]}\" (đang tắt).", item.ContentItemId });
     }
 }

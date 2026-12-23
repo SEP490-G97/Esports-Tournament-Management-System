@@ -32,14 +32,79 @@ internal sealed class EtomsApiFactory : WebApplicationFactory<Program>
             services.AddSingleton<IStartupFilter, TestClientIpStartupFilter>();
             services.AddSingleton<IStartupFilter, TestMatchStartedStartupFilter>();
             services.AddSingleton<IStartupFilter, EndpointRecorder>();
+            services.Configure<Microsoft.AspNetCore.Mvc.MvcOptions>(o => o.Filters.Add(new EscapedExceptionFilter(Escapes)));
         });
     }
+
+    // Ngoại lệ thoát khỏi action (không bắt trong code của mình) — đúng các chỗ Visual Studio dừng khi chạy F5.
+    public EscapedExceptions Escapes { get; } = new();
+}
+
+public sealed class EscapedExceptions
+{
+    private readonly ConcurrentQueue<string> _items = new();
+    public int Count => _items.Count;
+    public IReadOnlyList<string> All => _items.ToList();
+    public IReadOnlyList<string> Since(int mark) => _items.Skip(mark).ToList();
+
+    public void Add(HttpContext ctx, Exception ex) =>
+        _items.Enqueue($"{ctx.Request.Method} {ctx.Request.Path} :: {ex.GetType().Name}: {ex.Message} @ {Where(ex)}");
+
+    // Dòng đầu tiên trong code ETOMS_API (không phải code test) của stack trace: chỗ throw.
+    private static string Where(Exception ex)
+    {
+        for (var e = ex; e is not null; e = e.InnerException)
+            foreach (var line in (e.StackTrace ?? "").Split('\n'))
+                if (line.Contains(" ETOMS_API.") && !line.Contains("ETOMS_API.Tests")) return line.Trim();
+        return "?";
+    }
+}
+
+internal sealed class EscapedExceptionFilter(EscapedExceptions sink) : Microsoft.AspNetCore.Mvc.Filters.IExceptionFilter
+{
+    public void OnException(Microsoft.AspNetCore.Mvc.Filters.ExceptionContext context) => sink.Add(context.HttpContext, context.Exception);
 }
 
 // Records which API endpoints were called and how they answered, to measure endpoint coverage of the suite.
 internal sealed class EndpointRecorder : IStartupFilter
 {
     public static readonly ConcurrentDictionary<string, int[]> Hits = new();
+    public static readonly ConcurrentDictionary<string, string> Samples = new();
+    private static readonly ConcurrentDictionary<string, byte> SampledPaths = new();
+
+    // JSON giữ nguyên; multipart/x-www-form-urlencoded ghi thành {"form":{tên:giá trị}, "files":[tên trường tệp]}.
+    private static async Task<string?> ReadSampleAsync(HttpRequest req)
+    {
+        try
+        {
+            if (req.HasJsonContentType())
+            {
+                req.EnableBuffering();
+                using var reader = new StreamReader(req.Body, System.Text.Encoding.UTF8, leaveOpen: true);
+                var buffer = new char[65536];
+                var read = await reader.ReadBlockAsync(buffer, 0, buffer.Length);
+                req.Body.Position = 0;
+                return read < buffer.Length ? new string(buffer, 0, read) : null;
+            }
+            if (req.HasFormContentType)
+            {
+                req.EnableBuffering();
+                var form = await req.ReadFormAsync();
+                req.Body.Position = 0;
+                return JsonSerializer.Serialize(new
+                {
+                    form = form.ToDictionary(f => f.Key, f => f.Value.ToString()),
+                    files = form.Files.Select(f => f.Name).Distinct().ToArray()
+                });
+            }
+        }
+        catch { /* chỉ là mẫu: đọc không được thì bỏ */ }
+        return null;
+    }
+
+    public static void WriteSamples(string path) =>
+        File.WriteAllText(path, JsonSerializer.Serialize(Samples.OrderBy(s => s.Key).ToDictionary(s => s.Key, s => s.Value),
+            new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
 
     public static string Key(string method, string pattern) => method.ToUpperInvariant() + " /" + pattern.TrimStart('/');
 
@@ -48,14 +113,31 @@ internal sealed class EndpointRecorder : IStartupFilter
         app.Use(async (ctx, n) =>
         {
             var status = 500;
+            // Body mẫu: lần đầu một lệnh ghi được chấp nhận (2xx) thì giữ lại thân yêu cầu — bộ quét dữ liệu nhập bừa
+            // (HostileInputSweepTests) lấy làm bản gốc hợp lệ rồi đổi từng trường.
+            string? sample = null;
+            // PostAsJsonAsync gửi không kèm Content-Length (chunked) nên không lọc theo độ dài khai báo; ReadSampleAsync tự giới hạn.
+            if (!HttpMethods.IsGet(ctx.Request.Method) && ctx.Request.ContentLength is null or (> 0 and < 65536)
+                && (ctx.Request.HasJsonContentType() || ctx.Request.HasFormContentType))
+            {
+                var pathKey = ctx.Request.Method + " " + ctx.Request.Path;
+                if (!SampledPaths.ContainsKey(pathKey))
+                    sample = await ReadSampleAsync(ctx.Request);
+            }
             try { await n(); status = ctx.Response.StatusCode; }
             finally
             {
                 if (ctx.GetEndpoint() is Microsoft.AspNetCore.Routing.RouteEndpoint ep && ep.RoutePattern.RawText is { } raw)
                 {
-                    var counts = Hits.GetOrAdd(Key(ctx.Request.Method, raw), _ => new int[4]);
+                    var key = Key(ctx.Request.Method, raw);
+                    var counts = Hits.GetOrAdd(key, _ => new int[4]);
                     Interlocked.Increment(ref counts[0]);
                     Interlocked.Increment(ref counts[status < 300 ? 1 : status < 500 ? 2 : 3]);
+                    if (sample is not null && status < 300)
+                    {
+                        Samples.TryAdd(key, sample);
+                        SampledPaths.TryAdd(ctx.Request.Method + " " + ctx.Request.Path, 0);
+                    }
                 }
             }
         });
@@ -171,7 +253,13 @@ public sealed class ApiFixture : IDisposable
     {
         if (Factory is null) return;
         var report = Environment.GetEnvironmentVariable("ETOMS_COVERAGE_REPORT");
-        if (!string.IsNullOrEmpty(report)) EndpointRecorder.WriteReport(Factory.Services, report);
+        if (!string.IsNullOrEmpty(report))
+        {
+            EndpointRecorder.WriteReport(Factory.Services, report);
+            var dir = Path.GetDirectoryName(report)!;
+            EndpointRecorder.WriteSamples(Path.Combine(dir, "sample-bodies.json"));
+            File.WriteAllLines(Path.Combine(dir, "escaped-exceptions.txt"), Factory.Escapes.All);
+        }
         Factory.Dispose();
     }
 }

@@ -28,7 +28,64 @@
     try { accessToken = store().getItem(TOKEN_KEY) || null; } catch { }
     let refreshing = null;                  // gộp nhiều lần refresh đồng thời thành 1
 
+    // Mã tài khoản (claim "sub") trong token; '' nếu không đọc được.
+    function tokenAccount(t) {
+        try {
+            const p = t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+            return String(JSON.parse(atob(p + '==='.slice((p.length + 3) % 4))).sub || '');
+        } catch { return ''; }
+    }
+
+    // 23/12 (lỗi buổi bảo vệ): hai tab cùng "Ghi nhớ đăng nhập" bằng hai tài khoản khác nhau dùng CHUNG một cookie, nên
+    // lần đăng nhập sau đè lần trước. Tab đầu vẫn hiện "Xin chào, <BTC>" nhưng hết 15 phút token tự làm mới ra token của
+    // tài khoản kia → bấm Tạo giải bị "Chỉ Ban tổ chức/Admin được tạo giải đấu". Nay: tab nhớ tài khoản nó đang hiển
+    // thị; thấy tài khoản đổi thì dừng mọi thao tác (không gửi nhầm danh nghĩa) và báo rõ, mời tải lại trang.
+    let pageAccount = accessToken ? tokenAccount(accessToken) : '';
+    let switchedTo = null;                  // khác null = tài khoản của tab đã bị đổi ở tab khác
+    function noteAccount(t) {
+        const acc = t ? tokenAccount(t) : '';
+        if (!acc) return true;
+        if (!pageAccount) { pageAccount = acc; return true; }
+        if (acc === pageAccount) return true;
+        accountSwitched();
+        return false;
+    }
+    function accountSwitched() {
+        if (switchedTo) return;
+        switchedTo = true;
+        accessToken = null;                 // không gửi yêu cầu nào dưới danh nghĩa tài khoản khác
+        try {
+            const bar = document.createElement('div');
+            bar.setAttribute('role', 'alert');
+            bar.style.cssText = 'position:fixed;inset:0;z-index:5000;display:flex;align-items:center;justify-content:center;' +
+                'background:rgba(8,10,20,.72);padding:16px';
+            const box = document.createElement('div');
+            box.style.cssText = 'max-width:520px;background:#fff;color:#1d2433;border-radius:14px;padding:24px 26px;' +
+                'box-shadow:0 18px 50px rgba(0,0,0,.35);font:15px/1.55 system-ui,Segoe UI,sans-serif';
+            const h = document.createElement('h3');
+            h.textContent = 'Tài khoản của tab này vừa thay đổi';
+            h.style.cssText = 'margin:0 0 10px;font-size:19px;font-weight:700';
+            const p = document.createElement('p');
+            p.textContent = 'Bạn vừa đăng nhập (hoặc đăng xuất) một tài khoản khác ở tab khác với "Ghi nhớ đăng nhập". ' +
+                'Các tab ghi nhớ dùng chung một tài khoản nên tab này không còn đăng nhập tài khoản cũ. ' +
+                'Muốn dùng nhiều tài khoản cùng lúc, hãy đăng nhập mỗi tab mà KHÔNG chọn "Ghi nhớ đăng nhập".';
+            p.style.margin = '0 0 16px';
+            const b = document.createElement('button');
+            b.type = 'button'; b.className = 'btn btn-primary'; b.textContent = 'Tải lại trang';
+            b.onclick = function () { location.reload(); };
+            box.append(h, p, b); bar.appendChild(box);
+            (document.body || document.documentElement).appendChild(bar);
+        } catch { }
+    }
+    // Tab "ghi nhớ" khác vừa đăng nhập / đăng xuất (localStorage đổi) → báo ngay, không đợi tới lần làm mới token.
+    window.addEventListener('storage', function (e) {
+        if (tabId() || e.storageArea !== localStorage || e.key !== TOKEN_KEY || !pageAccount || location.pathname === LOGIN_URL) return;
+        if (!e.newValue) { accountSwitched(); return; }
+        noteAccount(e.newValue);
+    });
+
     function setAccessToken(t) {
+        if (switchedTo) return;
         accessToken = t;
         try { const s = store(); if (t) s.setItem(TOKEN_KEY, t); else s.removeItem(TOKEN_KEY); } catch { }
     }
@@ -55,12 +112,19 @@
                 if (oldTab) nativeFetch(API_BASE + '/auth/logout', { method: 'POST', credentials: 'include', headers: tabHeaders(oldTab) }).catch(function () { });
             }
         } catch { }
+        switchedTo = null;
+        pageAccount = token ? tokenAccount(token) : '';   // đăng nhập ngay tại tab này: tài khoản mới là của tab
         setAccessToken(token);
         setUser(user);
+    }
+    function switchedError() {
+        return Object.assign(new Error('Tài khoản của tab này vừa thay đổi ở tab khác. Hãy tải lại trang.'),
+            { status: 409, switched: true });
     }
 
     async function refresh() {
         // Refresh token dùng 1 lần (rotation), nên nhiều request cùng lúc phải dùng chung 1 lần refresh
+        if (switchedTo) return Promise.reject(switchedError());
         if (!refreshing) {
             const before = accessToken;
             refreshing = (async () => {
@@ -72,10 +136,14 @@
                     // Tab khác có thể vừa refresh xong (cookie chung đã xoay vòng) — dùng token nó để lại.
                     let shared = null;
                     try { shared = store().getItem(TOKEN_KEY); } catch { }
-                    if (shared && shared !== before) { accessToken = shared; return accessToken; }
+                    if (shared && shared !== before) {
+                        if (!noteAccount(shared)) throw switchedError();
+                        accessToken = shared; return accessToken;
+                    }
                     throw Object.assign(new Error(data.message || 'Phiên đăng nhập hết hạn'),
                         { status: res.status, data });
                 }
+                if (!noteAccount(data.accessToken)) throw switchedError();
                 setAccessToken(data.accessToken);
                 return accessToken;
             })().finally(() => { refreshing = null; });
@@ -109,7 +177,7 @@
 
         if (res.status === 401) {                    // token hết hạn -> refresh rồi thử lại 1 lần
             try { await refresh(); }
-            catch (e) { redirectToLogin(e.data && e.data.code === 'ACCOUNT_BANNED' ? e.data : null); throw e; }
+            catch (e) { if (!e.switched) redirectToLogin(e.data && e.data.code === 'ACCOUNT_BANNED' ? e.data : null); throw e; }
             res = await send();
         }
         if (res.status === 403) {
@@ -174,7 +242,7 @@
 
     window.Auth = {
         API_BASE, setAccessToken, getAccessToken, setUser, getUser,
-        refresh, apiFetch, requireAuth, tryGetMe, logout, loginTabId, beginSession, isTabSession: function () { return !!tabId(); },
+        refresh, apiFetch, requireAuth, tryGetMe, logout, loginTabId, beginSession, isTabSession: function () { return !!tabId(); }, isSwitched: function () { return !!switchedTo; },
         serverUnavailable: function () { return meUnavailable; }
     };
 })();

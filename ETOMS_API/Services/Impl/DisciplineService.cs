@@ -246,7 +246,10 @@ public sealed class DisciplineService : IDisciplineService
             IssuedAt = now
         };
         await _uow.Repository<Penalty>().AddAsync(cancellation);
-        await _uow.SaveChangesAsync(ct);   // UX_Penalty_CancelsOnce: một thẻ chỉ hủy được một lần
+        // UX_Penalty_CancelsOnce: một thẻ chỉ hủy được một lần. BTC và trọng tài cùng bấm hủy một thẻ → người sau vấp khóa này;
+        // trả câu báo thay vì ném lỗi SQL (23/12).
+        try { await _uow.SaveChangesAsync(ct); }
+        catch (DbUpdateException) { return Result.Failure("Thẻ phạt này vừa được hủy ở nơi khác. Tải lại trang để xem.", StatusCodes.Status409Conflict); }
 
         var total = (await ActivePointsAsync(tournamentId, ct)).GetValueOrDefault(original.TeamId);
         await _uow.Repository<AuditLog>().AddAsync(new AuditLog

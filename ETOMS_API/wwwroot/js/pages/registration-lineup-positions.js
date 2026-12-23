@@ -88,6 +88,11 @@
             if (err.status === 404) showEmpty('Không tìm thấy đơn đăng ký', 'Đơn không tồn tại.');
             else if (err.status === 403) showEmpty('Bạn không thể sửa đội hình này', 'Chỉ đội trưởng của đội được chọn vị trí.');
             else showEmpty('Không tải được đội hình', err.message);
+            return;
         }
+        // Thời gian thực: đội hình / trạng thái đơn đổi ở nơi khác → vẽ lại; đang chọn dở vị trí thì chờ lưu xong.
+        if (window.EtomsLive) EtomsLive.watch(['registration:' + registrationId], async function () {
+            try { render((await Api.get('/api/registrations/' + registrationId + '/lineup-positions')).data); } catch (e) { }
+        }, { guard: 'main' });
     });
 })();

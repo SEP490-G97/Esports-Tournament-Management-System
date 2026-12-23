@@ -8,9 +8,12 @@
     }
 
     function checkRow(c) {
-        var fix = c.key === 'RULEBOOK' && !c.isOk
-            ? '<a class="btn btn-ghost" href="/tournament/edit.html?id=' + tournamentId + '#rules">Soạn thể lệ</a>'
-            : '';
+        // Điều kiện chưa đạt có nút đi thẳng tới chỗ sửa: thể lệ, hoặc tên giải đang trùng giải khác cùng game.
+        var fixes = {
+            RULEBOOK: '<a class="btn btn-ghost" href="/tournament/edit.html?id=' + tournamentId + '#rules">Soạn thể lệ</a>',
+            NAME: '<a class="btn btn-ghost" href="/tournament/edit.html?id=' + tournamentId + '">Đổi tên giải</a>'
+        };
+        var fix = !c.isOk && fixes[c.key] ? fixes[c.key] : '';
         return '<div class="member-card" style="justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:10px">' +
             '<div class="grow"><div class="nm">' + Ui.escapeHtml(c.label) + '</div>' +
             (c.isOk ? '' : '<div class="rl">' + Ui.escapeHtml(c.message) + '</div>') + '</div>' +
@@ -88,8 +91,11 @@
     function render(s) {
         document.getElementById('page-title').textContent = 'Quản lý: ' + s.tournamentName;
 
+        // Bản nháp: điều kiện xuất bản + lối quay lại trình tạo giải 6 bước (mở đúng bản nháp này qua ?id=).
         var checks = s.status === 'DRAFT'
-            ? '<div class="section-title">Điều kiện xuất bản</div><div class="mt-3">' + s.checks.map(checkRow).join('') + '</div>'
+            ? '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2"><div class="section-title mb-0">Điều kiện xuất bản</div>' +
+              '<a class="btn btn-ghost btn-sm" href="/tournament-setup/index.html?id=' + tournamentId + '">Tiếp tục trình tạo giải</a></div>' +
+              '<div class="mt-3">' + s.checks.map(checkRow).join('') + '</div>'
             : '';
         var blocked = s.unpublishBlockedReason
             ? '<div class="pending-banner mt-3">' + Ui.escapeHtml(s.unpublishBlockedReason) + '</div>'

@@ -61,11 +61,8 @@ public sealed class AdminNewsController : ControllerBase
             PublishedAt = status == "PUBLISHED" ? now : null,
             UpdatedAt = now
         };
-        await using var tx = await _db.Database.BeginTransactionAsync(ct);
-        if (item.IsPinned) await UnpinOthersAsync(0, ct);
         _db.ContentItems.Add(item);
-        await _db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
+        if (!await SaveWithPinAsync(item, ct)) return PinClash();
         return Ok(new { message = status == "PUBLISHED" ? "Đã đăng tin." : "Đã lưu tin nháp.", item.ContentItemId });
     }
 
@@ -82,12 +79,29 @@ public sealed class AdminNewsController : ControllerBase
         item.IsPinned = status == "PUBLISHED" && body.IsPinned;
         if (status == "PUBLISHED") item.PublishedAt ??= DateTime.UtcNow;   // đăng lần đầu mới đặt ngày đăng
         item.UpdatedAt = DateTime.UtcNow;
-        await using var tx = await _db.Database.BeginTransactionAsync(ct);
-        if (item.IsPinned) await UnpinOthersAsync(item.ContentItemId, ct);
-        await _db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
+        if (!await SaveWithPinAsync(item, ct)) return PinClash();
         return Ok(new { message = "Đã lưu tin." });
     }
+
+    // Lưu tin; ghim thì bỏ ghim tin khác trong cùng giao dịch. Hai quản trị viên cùng ghim hai tin một lúc thì
+    // UX_ContentItem_Pinned (hoặc khóa chết) chặn một bên → trả false để báo 409, không để lỗi CSDL thoát ra.
+    private async Task<bool> SaveWithPinAsync(ContentItem item, CancellationToken ct)
+    {
+        try
+        {
+            await using var tx = await _db.Database.BeginTransactionAsync(ct);
+            if (item.IsPinned) await UnpinOthersAsync(item.ContentItemId, ct);
+            await _db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            return true;
+        }
+        catch (Exception ex) when (ex is DbUpdateException || ex is MySql.Data.MySqlClient.MySqlException { Number: 1213 or 1205 or 1062 })
+        {
+            return false;
+        }
+    }
+
+    private IActionResult PinClash() => Err(409, "NEWS_PIN_CLASH", "Vừa có tin khác được ghim cùng lúc. Tải lại trang rồi lưu lại.");
 
     // Chỉ một tin được ghim (UX_ContentItem_Pinned): ghim tin này thì bỏ ghim tin đang ghim trước, cùng giao dịch.
     private Task<int> UnpinOthersAsync(int keepId, CancellationToken ct)

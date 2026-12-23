@@ -169,6 +169,11 @@
             } else {
                 root.innerHTML = emptyCard('Không tải được danh sách đội', Ui.escapeHtml(err.message || 'Vui lòng thử lại sau.'));
             }
+            return;
         }
+        // Thời gian thực: đội mới lập, đổi tên / logo, thêm thành viên, giải tán → danh sách tự vẽ lại tại chỗ (giữ bộ lọc, trang).
+        if (window.EtomsLive) EtomsLive.watch(['team:*', 'teammember:*'], async function () {
+            try { renderList((await Api.get('/api/teams?' + query.toString())).data, hasFilter); } catch (e) { }
+        });
     });
 })();

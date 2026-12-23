@@ -49,19 +49,29 @@ public class TournamentSetupHybridRulesTests(ApiFixture api)
         Assert.Equal(8, await MaxTeams(tid));
     }
 
-    // 22/12: F5 sau khi lưu bước 1 rồi lưu lại → trước đây ra hai giải trùng tên. Nay dùng lại bản nháp vừa tạo.
+    // 22/12: F5 sau khi lưu bước 1 rồi lưu lại → trước đây ra hai giải trùng tên.
+    // 23/12: tên giải là duy nhất trong một tựa game — gửi lại bị chặn 409 (không ghi đè bản nháp cũ),
+    // trang tạo giải làm tiếp bản nháp qua ?id= (GET /api/TournamentSetup/{id}).
     [LocalDbFact]
     public async Task Step1_SubmittedAgainAfterReload_ReusesDraft_NoDuplicate()
     {
         var org = await api.As(Scenario.Organizer);
         var body = Step1Body(groups: 2, advance: 1);
         var first = (await (await org.PostAsJsonAsync("/api/TournamentSetup/step1", body)).OkJsonAsync()).GetProperty("tournamentId").GetInt32();
-        var second = (await (await org.PostAsJsonAsync("/api/TournamentSetup/step1", body)).OkJsonAsync()).GetProperty("tournamentId").GetInt32();
-        Assert.Equal(first, second);
+        var again = await org.PostAsJsonAsync("/api/TournamentSetup/step1", body);
+        Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+        Assert.Contains("đã có giải mang tên này", (await again.ReadJsonAsync()).Str("message") ?? "");
+
         var name = await TestDb.ScalarAsync<string>("SELECT Name FROM Tournament WHERE TournamentID=@t", ("@t", first));
         Assert.Equal(1, await TestDb.ScalarAsync<long>(
-            "SELECT COUNT(*) FROM Tournament WHERE OrganizerAccountID=(SELECT OrganizerAccountID FROM Tournament WHERE TournamentID=@t) AND Name=@n",
+            "SELECT COUNT(*) FROM Tournament WHERE GameID=(SELECT GameID FROM Tournament WHERE TournamentID=@t) AND LOWER(Name)=LOWER(@n)",
             ("@t", first), ("@n", name!)));
+
+        // Làm tiếp bản nháp: đọc lại đúng những gì đã lưu.
+        var draft = await (await org.GetAsync($"/api/TournamentSetup/{first}")).OkJsonAsync();
+        Assert.Equal(first, draft.GetProperty("tournamentId").GetInt32());
+        Assert.Equal(name, draft.Str("name"));
+        Assert.Equal("HYBRID", draft.Str("format"));
     }
 
     [LocalDbFact]

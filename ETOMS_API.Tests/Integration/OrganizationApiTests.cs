@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using ETOMS_API.Tests.Integration.Infrastructure;
@@ -42,6 +42,19 @@ public class OrganizationApiTests(ApiFixture api)
         })).OkJsonAsync();
         var orgId = await TestDb.ScalarAsync<int>("SELECT OrganizationID FROM Organization WHERE Name=@n", ("@n", name));
         Assert.Equal("PENDING", await TestDb.ScalarAsync<string>("SELECT Status FROM Organization WHERE OrganizationID=@o", ("@o", orgId)));
+
+        // 23/12: tên đơn vị trùng (khác hoa/thường, thừa khoảng trắng) → 400 kèm lỗi dưới ô Tên. Trước đây không kiểm nên
+        // khóa duy nhất UQ_Organization_Name của DB ném lỗi SQL → 500.
+        var (other, _, _) = await Scenario.NewOrganizerAsync(api);
+        var (_, _, o2Email) = await Scenario.NewOrganizerAsync(api);
+        var (_, _, o3Email) = await Scenario.NewOrganizerAsync(api);
+        var dup = await other.PostAsJsonAsync("/api/organizations", new
+        {
+            name = "  " + name.ToUpperInvariant().Replace(" ", "   ") + " ", organizationType = "INDIVIDUAL", memberEmails = new[] { o2Email, o3Email },
+            contactEmail = "lienhe2@test.etoms.vn", contactPhone = "0912345679", description = "Đơn vị trùng tên tạo bởi kiểm thử tích hợp."
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, dup.StatusCode);
+        Assert.Contains("Đã có đơn vị tổ chức mang tên này", System.Text.RegularExpressions.Regex.Unescape(await dup.Content.ReadAsStringAsync()));
         Assert.Contains(name, System.Text.RegularExpressions.Regex.Unescape((await (await chair.GetAsync("/api/organizations/mine")).OkJsonAsync()).GetRawText()));
 
         await (await chair.PutAsJsonAsync($"/api/organizations/{orgId}", new
@@ -52,6 +65,23 @@ public class OrganizationApiTests(ApiFixture api)
 
         Assert.Equal(HttpStatusCode.BadRequest, (await chair.PostAsync($"/api/organizations/{orgId}/documents", Document("Loại không có"))).StatusCode);
         await (await chair.PostAsync($"/api/organizations/{orgId}/documents", Document(IndividualDocument))).OkJsonAsync();
+
+        // 23/12: trang Tạo hồ sơ làm tiếp bước 2 sau F5 — chủ nhiệm đọc lại được giấy tờ đã tải; người khác thì không.
+        var dossier = (await (await chair.GetAsync($"/api/organizations/{orgId}/documents")).OkJsonAsync()).GetRawText();
+        Assert.Contains("requiredDocumentTypes", dossier);
+        Assert.Contains("ho-so-nang-luc.png", dossier);
+        Assert.Equal(HttpStatusCode.Forbidden, (await b.GetAsync($"/api/organizations/{orgId}/documents")).StatusCode);
+
+        // 23/12: mỗi BTC một đơn vị — áp cho cả người lập (trước đây chủ nhiệm đơn vị đang chờ duyệt vẫn lập được đơn vị thứ hai).
+        var (_, _, f1) = await Scenario.NewOrganizerAsync(api);
+        var (_, _, f2) = await Scenario.NewOrganizerAsync(api);
+        var second = await chair.PostAsJsonAsync("/api/organizations", new
+        {
+            name = name + " thứ hai", organizationType = "INDIVIDUAL", memberEmails = new[] { f1, f2 },
+            contactEmail = "lienhe3@test.etoms.vn", contactPhone = "0912345670", description = "Đơn vị thứ hai của cùng người lập."
+        });
+        Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
+        Assert.Contains("Bạn đã thuộc đơn vị", System.Text.RegularExpressions.Regex.Unescape(await second.Content.ReadAsStringAsync()));
 
         var early = await admin.PostAsJsonAsync($"/api/organizations/{orgId}/review", new { decision = "APPROVE" });
         Assert.Equal(HttpStatusCode.BadRequest, early.StatusCode);
@@ -80,6 +110,13 @@ public class OrganizationApiTests(ApiFixture api)
         await (await chair.PostAsJsonAsync($"/api/organizations/{orgId}/chair-transfer", new { newChairAccountId = bId })).OkJsonAsync();
         Assert.Equal("CHAIR", await TestDb.ScalarAsync<string>("SELECT Role FROM OrganizationMember WHERE OrganizationID=@o AND AccountID=@a", ("@o", orgId), ("@a", bId)));
         Assert.NotEqual("CHAIR", await TestDb.ScalarAsync<string>("SELECT Role FROM OrganizationMember WHERE OrganizationID=@o AND AccountID=@a", ("@o", orgId), ("@a", chairId)));
+
+        // 23/12: bàn giao NGƯỢC lại cho người lập (mã thành viên nhỏ hơn) — trước đây EF nâng người nhận trước khi hạ người cũ,
+        // vấp UX_OrganizationMember_Chair (2 chủ nhiệm) → lỗi 500. Rồi bàn giao lại cho B để phần sau giữ nguyên.
+        await (await b.PostAsJsonAsync($"/api/organizations/{orgId}/chair-transfer", new { newChairAccountId = chairId })).OkJsonAsync();
+        Assert.Equal("CHAIR", await TestDb.ScalarAsync<string>("SELECT Role FROM OrganizationMember WHERE OrganizationID=@o AND AccountID=@a", ("@o", orgId), ("@a", chairId)));
+        Assert.Equal(1L, await TestDb.ScalarAsync<long>("SELECT COUNT(*) FROM OrganizationMember WHERE OrganizationID=@o AND Role='CHAIR' AND Status='ACTIVE'", ("@o", orgId)));
+        await (await chair.PostAsJsonAsync($"/api/organizations/{orgId}/chair-transfer", new { newChairAccountId = bId })).OkJsonAsync();
 
         Assert.Equal(HttpStatusCode.Forbidden, (await b.PostAsJsonAsync($"/api/organizations/{orgId}/suspension", new { reason = "Tự đình chỉ" })).StatusCode);
         await (await admin.PostAsJsonAsync($"/api/organizations/{orgId}/suspension", new { reason = "Vi phạm quy chế tổ chức giải (kiểm thử)." })).OkJsonAsync();

@@ -5,6 +5,7 @@ using ETOMS_API.Repositories.Interface;
 using ETOMS_API.Services.Interface;
 using ETOMS_API.Utils;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace ETOMS_API.Services.Impl;
 
@@ -141,7 +142,57 @@ public sealed class TournamentRegistrationService : ITournamentRegistrationServi
     // Kiểm theo thứ tự: người nộp → giải còn mở → điều kiện gửi (thể lệ, biên lai) → đội → mã cộng tác viên →
     // đội chưa có đơn khác → đội hình. Lưu nháp thì dừng ở đây (chưa gửi Ban tổ chức). Gửi thật thì kiểm thêm tuyển thủ
     // không nằm trong đơn khác của giải, rồi đơn vào PENDING (còn suất) hoặc WAITLISTED (hết suất — danh sách chờ).
-    public async Task<Result<RegistrationResponse>> CreateAsync(
+    // ===== Các thao tác ghi dùng giao dịch Serializable: bọc BusySafeAsync (xem cuối lớp) =====
+    // Hai người cùng thao tác trên một giải / một đơn (BTC duyệt đúng lúc đội rút đơn, bấm gửi 2 lần...) → MySQL báo deadlock
+    // hoặc trùng khóa. Trả câu báo 409 thay vì để lỗi SQL ném ra controller (Visual Studio dừng, người dùng thấy lỗi 500).
+    public Task<Result<RegistrationResponse>> CreateAsync(int tournamentId, int accountId, CreateRegistrationRequest request,
+        IFormFile? paymentProof, decimal? declaredAmount, CancellationToken cancellationToken)
+        => BusySafeAsync(() => CreateCoreAsync(tournamentId, accountId, request, paymentProof, declaredAmount, cancellationToken));
+
+    public Task<Result<PaymentRecordResponse>> UploadPaymentProofAsync(int registrationId, int accountId, IFormFile file,
+        decimal? declaredAmount, CancellationToken cancellationToken)
+        => BusySafeAsync(() => UploadPaymentProofCoreAsync(registrationId, accountId, file, declaredAmount, cancellationToken));
+
+    public Task<Result<RegistrationResponse>> ReviewAsync(int tournamentId, int registrationId, int accountId,
+        ReviewRegistrationRequest request, CancellationToken cancellationToken)
+        => BusySafeAsync(() => ReviewCoreAsync(tournamentId, registrationId, accountId, request, cancellationToken));
+
+    public Task<Result<RegistrationResponse>> VerifyPaymentAsync(int tournamentId, int registrationId, int accountId,
+        VerifyRegistrationPaymentRequest request, CancellationToken cancellationToken)
+        => BusySafeAsync(() => VerifyPaymentCoreAsync(tournamentId, registrationId, accountId, request, cancellationToken));
+
+    public Task<Result<RegistrationResponse>> RecordRefundAsync(int tournamentId, int registrationId, int accountId,
+        RefundRegistrationRequest request, IFormFile? evidence, CancellationToken cancellationToken)
+        => BusySafeAsync(() => RecordRefundCoreAsync(tournamentId, registrationId, accountId, request, evidence, cancellationToken));
+
+    public Task<Result<RegistrationResponse>> WithdrawAsync(int registrationId, int accountId, CancellationToken cancellationToken)
+        => BusySafeAsync(() => WithdrawCoreAsync(registrationId, accountId, cancellationToken));
+
+    public Task<Result<RegistrationResponse>> AcceptWaitlistOfferAsync(int registrationId, int accountId, CancellationToken cancellationToken)
+        => BusySafeAsync(() => AcceptWaitlistOfferCoreAsync(registrationId, accountId, cancellationToken));
+
+    public Task<Result<WaitlistPromotionResponse>> PromoteWaitlistAsync(int tournamentId, int? registrationId, int accountId,
+        CancellationToken cancellationToken)
+        => BusySafeAsync(() => PromoteWaitlistCoreAsync(tournamentId, registrationId, accountId, cancellationToken));
+
+    private async Task<Result<T>> BusySafeAsync<T>(Func<Task<Result<T>>> work)
+    {
+        try { return await work(); }
+        catch (Exception ex) when (IsWriteClash(ex)) { return Result.Failure<T>(BusyMessage, StatusCodes.Status409Conflict); }
+    }
+
+    // Trùng khóa duy nhất (DbUpdateException) hoặc MySQL chọn giao dịch này làm nạn nhân deadlock (1213) / chờ khóa quá lâu (1205).
+    private static bool IsWriteClash(Exception ex)
+    {
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            if (e is DbUpdateException) return true;
+            if (e is MySql.Data.MySqlClient.MySqlException my && (my.Number == 1213 || my.Number == 1205)) return true;
+        }
+        return false;
+    }
+
+    private async Task<Result<RegistrationResponse>> CreateCoreAsync(
         int tournamentId,
         int accountId,
         CreateRegistrationRequest request,
@@ -271,20 +322,8 @@ public sealed class TournamentRegistrationService : ITournamentRegistrationServi
             "/registration/mine.html",
             cancellationToken);
 
-        try
-        {
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-        }
-        catch
-        {
-            // Lưu đơn thất bại thì xóa biên lai vừa ghi ra đĩa, không để tệp mồ côi.
-            if (storedPaymentProof is not null)
-            {
-                await _fileStorage.DeleteAsync(storedPaymentProof.RelativePath);
-            }
-            throw;
-        }
+        if (await CommitOrCleanupAsync(transaction, storedPaymentProof?.RelativePath, cancellationToken) is { } busy)
+            return Result.Failure<RegistrationResponse>(busy, StatusCodes.Status409Conflict);
         return Result.Success(
             await GetRegistrationResponseAsync(registration.RegistrationId, cancellationToken),
             isWaitlisted ? "Đội đã được thêm vào danh sách chờ." : "Đã gửi đơn đăng ký, đang chờ ban tổ chức xét duyệt.");
@@ -588,7 +627,7 @@ public sealed class TournamentRegistrationService : ITournamentRegistrationServi
             discipline));
     }
 
-    public async Task<Result<PaymentRecordResponse>> UploadPaymentProofAsync(
+    private async Task<Result<PaymentRecordResponse>> UploadPaymentProofCoreAsync(
         int registrationId,
         int accountId,
         IFormFile file,
@@ -647,24 +686,13 @@ public sealed class TournamentRegistrationService : ITournamentRegistrationServi
         };
         registration.PaymentRecords.Add(record);
         registration.PaymentStatus = "PROOF_SUBMITTED";
-        try
-        {
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-        }
-        catch
-        {
-            if (stored is not null)
-            {
-                await _fileStorage.DeleteAsync(stored.RelativePath);
-            }
-            throw;
-        }
+        if (await CommitOrCleanupAsync(transaction, stored?.RelativePath, cancellationToken) is { } busy)
+            return Result.Failure<PaymentRecordResponse>(busy, StatusCodes.Status409Conflict);
 
         return Result.Success(ToPaymentRecordResponse(record), "Đã lưu biên lai. Trạng thái chờ ban tổ chức đối soát.");
     }
 
-    public async Task<Result<RegistrationResponse>> ReviewAsync(
+    private async Task<Result<RegistrationResponse>> ReviewCoreAsync(
         int tournamentId,
         int registrationId,
         int accountId,
@@ -742,7 +770,7 @@ public sealed class TournamentRegistrationService : ITournamentRegistrationServi
             decision == "APPROVE" ? "Đã duyệt đơn đăng ký." : "Đã từ chối đơn và lưu lý do.");
     }
 
-    public async Task<Result<RegistrationResponse>> VerifyPaymentAsync(
+    private async Task<Result<RegistrationResponse>> VerifyPaymentCoreAsync(
         int tournamentId,
         int registrationId,
         int accountId,
@@ -848,7 +876,7 @@ public sealed class TournamentRegistrationService : ITournamentRegistrationServi
             "Đã cập nhật trạng thái thanh toán độc lập với kết quả xét duyệt.");
     }
 
-    public async Task<Result<RegistrationResponse>> RecordRefundAsync(
+    private async Task<Result<RegistrationResponse>> RecordRefundCoreAsync(
         int tournamentId,
         int registrationId,
         int accountId,
@@ -952,26 +980,36 @@ public sealed class TournamentRegistrationService : ITournamentRegistrationServi
             $"Ban tổ chức đã ghi nhận hoàn lệ phí cho đội {registration.Team.Name}. ETOMS không thực hiện giao dịch.",
             "/registration/mine.html",
             cancellationToken);
-        try
-        {
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-        }
-        catch
-        {
-            if (stored is not null)
-            {
-                await _fileStorage.DeleteAsync(stored.RelativePath);
-            }
-            throw;
-        }
+        if (await CommitOrCleanupAsync(transaction, stored?.RelativePath, cancellationToken) is { } busy)
+            return Result.Failure<RegistrationResponse>(busy, StatusCodes.Status409Conflict);
 
         return Result.Success(
             await GetRegistrationResponseAsync(registrationId, cancellationToken),
             "Đã lưu ghi nhận hoàn tiền; giao dịch được thực hiện bên ngoài ETOMS.");
     }
 
-    public async Task<Result<RegistrationResponse>> WithdrawAsync(
+    private const string BusyMessage = "Đơn vừa được cập nhật ở nơi khác (ví dụ bấm gửi hai lần hoặc mở hai tab). Tải lại trang để xem trạng thái mới nhất.";
+
+    // Lưu + commit. Lỗi thì xóa tệp vừa ghi ra đĩa (không để tệp mồ côi). Hai thao tác cùng lúc trên một đơn → DB từ chối
+    // (trùng khóa duy nhất như UX_Registration_OneLivePerTeam / UX_PaymentRecord_CurrentProof, hoặc deadlock của giao dịch
+    // Serializable): trả câu báo (null = đã lưu) thay vì ném lỗi SQL ra controller (23/12). Lỗi khác vẫn ném để ghi log.
+    private async Task<string?> CommitOrCleanupAsync(IDbContextTransaction transaction, string? storedPath, CancellationToken ct)
+    {
+        try
+        {
+            await _unitOfWork.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            if (storedPath is not null) await _fileStorage.DeleteAsync(storedPath);
+            if (ex is DbUpdateException) return BusyMessage;
+            throw;
+        }
+    }
+
+    private async Task<Result<RegistrationResponse>> WithdrawCoreAsync(
         int registrationId,
         int accountId,
         CancellationToken cancellationToken)
@@ -1028,7 +1066,7 @@ public sealed class TournamentRegistrationService : ITournamentRegistrationServi
             "Đã rút đơn." + feeNote + " Suất trống được mời cho đội đầu danh sách chờ (nếu có).");
     }
 
-    public async Task<Result<RegistrationResponse>> AcceptWaitlistOfferAsync(
+    private async Task<Result<RegistrationResponse>> AcceptWaitlistOfferCoreAsync(
         int registrationId,
         int accountId,
         CancellationToken cancellationToken)
@@ -1069,7 +1107,7 @@ public sealed class TournamentRegistrationService : ITournamentRegistrationServi
             "Đã xác nhận suất chờ. Đơn đang chờ ban tổ chức xét duyệt.");
     }
 
-    public async Task<Result<WaitlistPromotionResponse>> PromoteWaitlistAsync(
+    private async Task<Result<WaitlistPromotionResponse>> PromoteWaitlistCoreAsync(
         int tournamentId,
         int? registrationId,
         int accountId,

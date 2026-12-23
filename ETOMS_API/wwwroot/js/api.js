@@ -56,6 +56,24 @@ var Api = (function () {
         return p;
     }
 
+    // Máy chủ trả lỗi mà không kèm câu giải thích (403/404 rỗng, lỗi của proxy...): vẫn nói rõ lý do bằng tiếng Việt,
+    // không để người dùng chỉ thấy "Lỗi 404".
+    function statusMessage(status) {
+        switch (status) {
+            case 400: return 'Dữ liệu chưa hợp lệ. Vui lòng kiểm tra lại các ô đã nhập.';
+            case 401: return 'Phiên đăng nhập đã hết, vui lòng đăng nhập lại.';
+            case 403: return 'Bạn không có quyền thực hiện thao tác này.';
+            case 404: return 'Không tìm thấy dữ liệu — có thể đã bị xóa hoặc đường dẫn không đúng.';
+            case 405: case 415: return 'Yêu cầu gửi lên không đúng dạng. Vui lòng tải lại trang rồi thử lại.';
+            case 409: return 'Dữ liệu vừa được thay đổi. Vui lòng tải lại trang rồi thử lại.';
+            case 413: return 'Tệp hoặc dữ liệu gửi lên quá lớn.';
+            case 429: return 'Bạn thao tác quá nhanh. Vui lòng đợi một lát rồi thử lại.';
+            default: return status >= 500
+                ? 'Hệ thống đang gặp sự cố. Vui lòng thử lại sau ít phút.'
+                : 'Không thực hiện được yêu cầu (mã ' + status + ').';
+        }
+    }
+
     async function request(method, url, body, isForm) {
         var r;
         if (method === 'GET') {
@@ -72,7 +90,7 @@ var Api = (function () {
         if (!r.ok) {
             throw {
                 status: r.status,
-                message: (json && json.message) || ('Lỗi ' + r.status),
+                message: (json && typeof json.message === 'string' && json.message.trim()) || statusMessage(r.status),
                 fieldErrors: (json && (json.fieldErrors || (json.errors))) || {}
             };
         }
@@ -129,21 +147,36 @@ var Api = (function () {
         }
 
         var res;
+        // Tài khoản của tab bị đổi ở tab khác (auth.js): không gửi gì nữa, tránh thao tác nhầm danh nghĩa.
+        if (hasAuth && Auth.isSwitched && Auth.isSwitched())
+            throw { status: 409, message: 'Tài khoản của tab này vừa thay đổi ở tab khác. Hãy tải lại trang.', fieldErrors: {} };
+        var hadSession = hasAuth && !!Auth.getAccessToken();
+        var expired = false;
         try {
             // 23/12: trang công khai (trang trận, nhánh đấu, đội…) KHÔNG trả 401 khi token hết hạn — máy chủ coi như khách
             // và trả bản cho khách. Trang để mở quá 15 phút rồi tự cập nhật thì đội trưởng / trọng tài mất hết nút thao tác.
             // Nên token sắp hết hạn thì làm mới TRƯỚC khi gửi (làm mới hỏng thì gửi như cũ, máy chủ coi là khách).
             if (hasAuth && tokenExpiringSoon(Auth.getAccessToken())) {
-                try { await Auth.refresh(); } catch (e) { }
+                try { await Auth.refresh(); }
+                catch (e) { if (e && e.switched) throw { status: 409, message: e.message, fieldErrors: {}, keep: true }; }
             }
             res = await attempt();
             // Token hết hạn (hoặc tab mới chưa có token nhưng còn cookie "ghi nhớ đăng nhập"):
-            // làm mới 1 lần rồi gửi lại. Làm mới thất bại = khách — trả nguyên 401 cho trang tự xử lý,
-            // không đá sang trang đăng nhập (trang bắt buộc đăng nhập đã có Ui.requireAuth lo).
+            // làm mới 1 lần rồi gửi lại. Khách (tab chưa từng có token) làm mới hỏng thì trả nguyên 401 cho trang;
+            // tab ĐANG đăng nhập mà phiên hết thật thì về màn đăng nhập (bên dưới).
             if (res.status === 401 && hasAuth) {
-                var refreshed = false;
-                try { await Auth.refresh(); refreshed = true; } catch (e) { Auth.setAccessToken(null); }
+                var refreshed = false, failure = null;
+                try { await Auth.refresh(); refreshed = true; } catch (e) { failure = e || {}; }
                 if (refreshed) res = await attempt();
+                else if (failure.switched) {
+                    throw { status: 409, message: failure.message, fieldErrors: {}, keep: true };
+                } else if (failure.status === 401 || failure.status === 403) {
+                    // Phiên thật sự đã hết (hết hạn / bị thu hồi): góp ý 23/12 — phải về màn đăng nhập, không để tab
+                    // vẫn hiện tên tài khoản mà thao tác thì bị từ chối.
+                    Auth.setAccessToken(null);
+                    expired = hadSession;
+                }
+                // Lỗi mạng / máy chủ khi làm mới: giữ nguyên phiên, trả 401 như cũ cho trang (lần sau làm mới lại).
             }
             if (res.status === 403 && hasAuth) {
                 var banned = await res.clone().json().catch(function () { return {}; });
@@ -153,7 +186,17 @@ var Api = (function () {
                 }
             }
         } catch (e) {
+            if (e && e.keep) throw e;
             throw { status: 0, message: 'Không kết nối được máy chủ. Vui lòng thử lại.', fieldErrors: {} };
+        }
+        if (expired) {
+            try {
+                sessionStorage.setItem('etoms-flash', JSON.stringify({ type: 'warning',
+                    message: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại để tiếp tục.' }));
+            } catch (e) { }
+            if (location.pathname !== '/auth/login.html')
+                location.href = '/auth/login.html?returnUrl=' + encodeURIComponent(location.pathname + location.search);
+            throw { status: 401, message: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.', fieldErrors: {} };
         }
         return res;
     }

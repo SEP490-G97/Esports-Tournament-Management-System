@@ -54,6 +54,12 @@
         document.getElementById('report-print').addEventListener('click', function () {
             window.print();
         });
+        await load(false);
+        // Thời gian thực: đơn, lệ phí, kết quả trận, tranh chấp của giải đổi → bộ hồ sơ tự tạo lại tại chỗ.
+        if (window.EtomsLive) EtomsLive.watch(['tournament:' + tournamentId], function () { return load(true); });
+    });
+
+    async function load(quiet) {
         try {
             var response = await Api.get('/api/reports/tournaments/' + tournamentId);
             var report = response.data;
@@ -96,7 +102,7 @@
                     }));
             wirePagers();
         } catch (error) {
-            Ui.showAlert(flash, 'danger', (error && error.message) || 'Không thể tạo bộ hồ sơ tổng kết.');
+            if (!quiet) Ui.showAlert(flash, 'danger', (error && error.message) || 'Không thể tạo bộ hồ sơ tổng kết.');
         }
-    });
+    }
 })();

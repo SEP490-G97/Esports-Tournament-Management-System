@@ -5,6 +5,8 @@
     var requiredDocumentTypes = [];
     var uploadedDocumentTypes = [];
     var flash = document.getElementById('register-flash');
+    var currentLogo = null;   // logo đã lưu (/uploads/...) của hồ sơ đang làm tiếp — giữ nguyên nếu người dùng không đổi ô Logo
+    var EFFECTIVE_ORG = ['PENDING', 'ACTIVE', 'SUSPENDED'];   // cùng luật "mỗi BTC một đơn vị" ở máy chủ
 
     function showFailure(error, fallback) {
         Ui.showAlert(flash, 'danger', (error && error.message) || fallback);
@@ -43,6 +45,62 @@
                 '</div><span class="badge ' + (uploaded ? 'badge-active' : 'badge-gold') + '">' +
                 (uploaded ? 'Đã tải' : 'Cần bổ sung') + '</span></div>';
         }).join('');
+    }
+
+    function fillDocumentTypes() {
+        document.getElementById('document-type').innerHTML = '<option value="">Chọn loại giấy tờ</option>' +
+            requiredDocumentTypes.map(function (type) {
+                return '<option value="' + Ui.escapeHtml(type) + '">' + Ui.escapeHtml(type) + '</option>';
+            }).join('');
+    }
+
+    function uploadedItemHtml(doc) {
+        return '<div class="feature-list-item"><div><div class="item-title">' + Ui.escapeHtml(doc.documentType) + '</div><div class="item-sub">' +
+            Ui.escapeHtml(doc.originalFileName) + '</div></div><span class="badge badge-active">Đã tải</span></div>';
+    }
+
+    // Đã thuộc một đơn vị (mỗi BTC một đơn vị): không cho lập thêm. Chủ nhiệm hồ sơ đang chờ duyệt thì làm tiếp bước 2
+    // (bổ sung giấy tờ / sửa thông tin) — trước 23/12 tải lại trang ở bước 2 là mất hẳn chỗ tải giấy tờ.
+    // Trả true khi đã thay nội dung trang bằng thông báo (không hiện form tạo mới).
+    async function resumeOrBlock() {
+        var items = (await Api.get('/api/organizations/mine')).data || [];
+        var mine = items.find(function (o) { return o.memberStatus === 'ACTIVE' && EFFECTIVE_ORG.indexOf(o.status) >= 0; });
+        if (!mine) return false;
+        if (mine.role === 'CHAIR' && mine.status === 'PENDING') {
+            await resumePending(mine);
+            return false;
+        }
+        document.querySelector('main').innerHTML = '<div class="card-etoms mt-4"><div class="empty"><h3>Bạn đã thuộc đơn vị “' + Ui.escapeHtml(mine.name) + '”</h3>' +
+            '<p>Mỗi tài khoản Ban tổ chức chỉ thuộc một đơn vị (' + Ui.escapeHtml(mine.roleLabel) + ' · Đơn vị: ' + Ui.escapeHtml(mine.statusLabel) + '). ' +
+            'Muốn lập đơn vị mới, hãy rời đơn vị hiện tại trước.</p>' +
+            '<a class="btn btn-primary mt-2" href="/organization/details.html?id=' + Number(mine.organizationId) + '">Xem đơn vị của tôi</a></div></div>';
+        return true;
+    }
+
+    async function resumePending(mine) {
+        organizationId = Number(mine.organizationId);
+        var dossier = (await Api.get('/api/organizations/' + organizationId + '/documents')).data;
+        requiredDocumentTypes = dossier.requiredDocumentTypes || [];
+        uploadedDocumentTypes = (dossier.documents || []).map(function (d) { return d.documentType; });
+        fillDocumentTypes();
+        renderRequiredDocuments();
+        document.getElementById('uploaded-documents').innerHTML = (dossier.documents || []).slice().reverse().map(uploadedItemHtml).join('');
+        // Điền sẵn bước 1 để "Quay lại sửa thông tin" sửa đúng hồ sơ đang chờ.
+        try {
+            var p = (await Api.get('/api/organizations/' + organizationId)).data;
+            var f = document.getElementById('organization-form').elements;
+            f.Name.value = p.name || '';
+            f.ParentOrganization.value = p.parentOrganization || '';
+            f.ContactEmail.value = p.contactEmail || '';
+            // Dữ liệu cũ có số dạng +84xxxxxxxxx: đổi về 0xxxxxxxxx (cùng số) cho khớp luật 10 số bắt đầu bằng 0.
+            f.ContactPhone.value = (p.contactPhone || '').replace(/^\+84(?=\d{9}$)/, '0');
+            f.WebsiteUrl.value = p.websiteUrl || '';
+            f.Description.value = p.description || '';
+            currentLogo = p.logoUrl || null;
+            f.LogoUrl.value = currentLogo ? new URL(currentLogo, location.origin).href : '';
+        } catch (e) { /* không điền được thì người dùng vẫn bổ sung giấy tờ bình thường */ }
+        showStep(2);
+        Ui.showAlert(flash, 'warning', 'Hồ sơ “' + mine.name + '” đang chờ quản trị viên xét duyệt. Bạn có thể bổ sung giấy tờ hoặc quay lại sửa thông tin.');
     }
 
     function wireDocumentUpload() {
@@ -85,8 +143,7 @@
                     uploadedDocumentTypes.push(doc.documentType);
                 }
                 renderRequiredDocuments();
-                var root = document.getElementById('uploaded-documents');
-                root.insertAdjacentHTML('afterbegin', '<div class="feature-list-item"><div><div class="item-title">' + Ui.escapeHtml(doc.documentType) + '</div><div class="item-sub">' + Ui.escapeHtml(doc.originalFileName) + '</div></div><span class="badge badge-active">Đã tải</span></div>');
+                document.getElementById('uploaded-documents').insertAdjacentHTML('afterbegin', uploadedItemHtml(doc));
                 setRegistrationStep(2);
                 var missingCount = requiredDocumentTypes.filter(function (type) {
                     return !uploadedDocumentTypes.includes(type);
@@ -118,7 +175,25 @@
             return;
         }
         accountId = Number(me.userId);
+        try {
+            if (await resumeOrBlock()) return;
+        } catch (error) {
+            showFailure(error, 'Không kiểm tra được đơn vị hiện tại của bạn. Tải lại trang để thử lại.');
+        }
         wireDocumentUpload();
+        // Thời gian thực: Admin duyệt / từ chối hồ sơ đang làm → báo ngay tại chỗ (form bổ sung giấy tờ không còn dùng được).
+        var reviewedShown = false;
+        if (window.EtomsLive) EtomsLive.watch(['organization:*'], async function () {
+            if (!organizationId || reviewedShown) return;
+            try {
+                var d = (await Api.get('/api/organizations/' + organizationId + '/documents')).data;
+                if (d.status === 'PENDING') return;
+                reviewedShown = true;
+                document.getElementById('document-form').querySelectorAll('input, select, button').forEach(function (el) { el.disabled = true; });
+                Ui.showAlert(flash, d.status === 'ACTIVE' ? 'success' : 'warning',
+                    'Hồ sơ vừa được xét: ' + d.statusLabel + (d.reviewReason ? ' — ' + d.reviewReason.replace(/[.\s]+$/, '') : '') + '. Mở trang đơn vị để xem chi tiết.');
+            } catch (e) { }
+        });
         document.getElementById('back-to-info').addEventListener('click', function () { showStep(1); });
         // Bấm vào bước trên thanh tiến trình (sau khi đã tạo hồ sơ) cũng chuyển được.
         document.querySelectorAll('[data-registration-step]').forEach(function (item) {
@@ -175,7 +250,8 @@
                 ContactEmail: data.get('ContactEmail') || null,
                 ContactPhone: data.get('ContactPhone') || null,
                 WebsiteUrl: data.get('WebsiteUrl') || null,
-                LogoUrl: data.get('LogoUrl') || null,
+                // Ô Logo còn nguyên địa chỉ logo đã lưu → gửi lại đường dẫn cũ (máy chủ giữ nguyên, không tải lại ảnh).
+                LogoUrl: (currentLogo && data.get('LogoUrl') === new URL(currentLogo, location.origin).href) ? currentLogo : (data.get('LogoUrl') || null),
                 Description: data.get('Description') || null
             };
             var submitButton = form.querySelector('[type="submit"]');
@@ -197,10 +273,7 @@
                 organizationId = Number(response.data.organizationId);
                 requiredDocumentTypes = response.data.requiredDocumentTypes || [];
                 uploadedDocumentTypes = [];
-                document.getElementById('document-type').innerHTML = '<option value="">Chọn loại giấy tờ</option>' +
-                    requiredDocumentTypes.map(function (type) {
-                        return '<option value="' + Ui.escapeHtml(type) + '">' + Ui.escapeHtml(type) + '</option>';
-                    }).join('');
+                fillDocumentTypes();
                 renderRequiredDocuments();
                 document.getElementById('register-panel').hidden = true;
                 document.getElementById('document-panel').hidden = false;

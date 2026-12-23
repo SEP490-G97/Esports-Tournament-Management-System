@@ -37,7 +37,15 @@ public class TournamentSettingsService : ITournamentSettingsService
     }
 
     // ===== TOUR-10: Lưu thông tin giải =====
+    // Khóa chung với trình tạo giải và nhân bản (TournamentNameRule.Gate): đổi tên/tựa game cùng lúc với người khác không lọt trùng.
     public async Task<Result<TournamentSettingsBoardDto>> SaveSettingsAsync(int tournamentId, TournamentSettingsValues v)
+    {
+        await TournamentNameRule.Gate.WaitAsync();
+        try { return await SaveSettingsCoreAsync(tournamentId, v); }
+        finally { TournamentNameRule.Gate.Release(); }
+    }
+
+    private async Task<Result<TournamentSettingsBoardDto>> SaveSettingsCoreAsync(int tournamentId, TournamentSettingsValues v)
     {
         var t = await _uow.Repository<Tournament>().GetByIdAsync(tournamentId);
         if (t is null) return Result<TournamentSettingsBoardDto>.Failure("Không tìm thấy giải đấu.");
@@ -104,6 +112,12 @@ public class TournamentSettingsService : ITournamentSettingsService
 
         // ----- Thiết lập -----
         if (string.IsNullOrWhiteSpace(v.Name)) return Fail("Name", "Vui lòng nhập tên giải.");
+        var newName = TournamentNameRule.Normalize(v.Name);
+        if (newName.Length is < 3 or > 200) return Fail("Name", "Tên giải đấu phải từ 3 đến 200 ký tự.");
+        // Tên giải duy nhất trong một tựa game; chỉ kiểm khi đổi tên hoặc game để giải trùng có từ trước vẫn sửa được phần khác.
+        if (TournamentNameRule.Changes(t, newName, v.GameId)
+            && await TournamentNameRule.IsTakenAsync(_uow.Repository<Tournament>().Query(), newName, v.GameId, t.TournamentId))
+            return Fail("Name", TournamentNameRule.TakenMessage);
         if (Changed("GameId") && !await _uow.Repository<Game>().AnyAsync(g => g.GameId == v.GameId && g.Status == "ACTIVE"))
             return Fail("GameId", "Tựa game không tồn tại hoặc đã ngừng hoạt động.");
         // Tài khoản nhận phí: chỉ kiểm khi người dùng sửa nó (dữ liệu cũ nhập tay vẫn giữ nguyên nếu không đụng tới).
@@ -177,7 +191,7 @@ public class TournamentSettingsService : ITournamentSettingsService
         t.ContactInfo = Clean(v.ContactInfo);
         t.IsOnline = v.IsOnline;
         t.Venue = v.IsOnline ? null : Clean(v.Venue);
-        t.Name = v.Name.Trim();
+        t.Name = newName;
         if (Changed("GameId")) await DropRulesetLinkAsync(t.TournamentId);
         t.GameId = v.GameId;
         t.EntryFee = v.EntryFee;

@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Net.Http.Json;
 using ETOMS_API.Tests.Integration.Infrastructure;
 
@@ -270,6 +270,42 @@ public class MatchLobbyAndDisputeTests(ApiFixture api)
         {
             await TestDb.ExecAsync("UPDATE TeamMember SET Status='LEFT', LeftAt=UTC_TIMESTAMP() WHERE TeamID=@t AND AccountID=@a AND Status='ACTIVE'", ("@t", teamA), ("@a", memberId));
         }
+    }
+
+    // 23/12: bấm "Gửi báo cáo" hai lần (hai tab) cùng lúc → đúng một báo cáo, lần kia bị từ chối gọn (không lỗi 500).
+    // Hai đội cùng cắm cờ một lúc → đúng một tranh chấp đang mở, không lỗi 500.
+    [LocalDbFact]
+    public async Task ConcurrentReportAndFlag_OneRowEach_NoServerError()
+    {
+        var (_, matchId, _, _, capA, capB, org) = await OngoingMatch("Gửi trùng", 2);
+        var reports = await Task.WhenAll(
+            capA.PostAsync($"/api/matches/{matchId}/result/submission", Scenario.Report(1, 0)),
+            capA.PostAsync($"/api/matches/{matchId}/result/submission", Scenario.Report(1, 0)));
+        Assert.All(reports, r => Assert.True((int)r.StatusCode < 500, $"Gửi báo cáo trả {(int)r.StatusCode}"));
+        Assert.Equal(1, reports.Count(r => r.IsSuccessStatusCode));
+        Assert.Equal(1L, await TestDb.ScalarAsync<long>("SELECT COUNT(*) FROM MatchReport WHERE MatchID=@m", ("@m", matchId)));
+
+        await (await capB.PostAsync($"/api/matches/{matchId}/result/submission", Scenario.Report(0, 1))).OkJsonAsync();
+        Assert.Equal("VERIFIED", await Status(matchId));
+
+        var flags = await Task.WhenAll(
+            capA.PostAsJsonAsync($"/api/matches/{matchId}/result/flag", new { category = "CHEATING", note = "Đội B dùng tài khoản thuê chơi hộ, có video." }),
+            capB.PostAsJsonAsync($"/api/matches/{matchId}/result/flag", new { category = "CHEATING", note = "Đội A dùng phần mềm thứ ba, có video kèm theo." }));
+        Assert.All(flags, r => Assert.True((int)r.StatusCode < 500, $"Cắm cờ trả {(int)r.StatusCode}"));
+        Assert.Equal(1, flags.Count(r => r.IsSuccessStatusCode));
+        Assert.Equal("DISPUTED", await Status(matchId));
+        Assert.Equal(1L, await TestDb.ScalarAsync<long>("SELECT COUNT(*) FROM Dispute WHERE MatchID=@m", ("@m", matchId)));
+
+        // Trọng tài / BTC bấm "Ra phán quyết" hai lần cùng lúc → đúng một phán quyết, một dòng nhật ký FORCE_UPDATE.
+        var disputeId = await TestDb.ScalarAsync<int>("SELECT DisputeID FROM Dispute WHERE MatchID=@m", ("@m", matchId));
+        await (await org.GetAsync($"/api/disputes/{disputeId}")).OkJsonAsync();
+        var rulings = await Task.WhenAll(
+            org.PostAsJsonAsync($"/api/disputes/{disputeId}/force-update", new { scoreA = 1, scoreB = 0, isVoid = false, reason = "Video không đủ căn cứ, giữ nguyên kết quả." }),
+            org.PostAsJsonAsync($"/api/disputes/{disputeId}/force-update", new { scoreA = 1, scoreB = 0, isVoid = false, reason = "Video không đủ căn cứ, giữ nguyên kết quả." }));
+        Assert.All(rulings, r => Assert.True((int)r.StatusCode < 500, $"Phán quyết trả {(int)r.StatusCode}"));
+        Assert.Equal(1, rulings.Count(r => r.IsSuccessStatusCode));
+        Assert.Equal("VERIFIED", await Status(matchId));
+        Assert.Equal(1L, await TestDb.ScalarAsync<long>("SELECT COUNT(*) FROM AuditLog WHERE ActionType='FORCE_UPDATE' AND ObjectID=@m", ("@m", matchId)));
     }
 
     // Số người (đội trưởng + thành viên đang hoạt động của hai đội) CHƯA nhận thông báo có tiêu đề/link đã cho.

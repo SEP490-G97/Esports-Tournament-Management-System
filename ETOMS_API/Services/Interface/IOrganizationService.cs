@@ -9,6 +9,7 @@ public interface IOrganizationService
     Task<Result> UpdatePendingAsync(int organizationId, CreateOrganizationRequest request, int accountId, CancellationToken cancellationToken);
     Task<Result<OrganizationDocumentResponse>> UploadDocumentAsync(int organizationId, string documentType, IFormFile file, int uploaderAccountId, CancellationToken cancellationToken);
     Task<Result<IReadOnlyList<OrganizationReviewResponse>>> GetReviewQueueAsync(CancellationToken cancellationToken);
+    Task<Result<OrganizationReviewResponse>> GetDossierAsync(int organizationId, CancellationToken cancellationToken);
     Task<Result<OrganizationReviewResponse>> ReviewAsync(int organizationId, ReviewOrganizationRequest request, int reviewerAccountId, CancellationToken cancellationToken);
     Task<Result<PublicOrganizationResponse>> GetPublicProfileAsync(int organizationId, int? viewerAccountId, bool viewerIsAdmin, CancellationToken cancellationToken);
     Task<Result<IReadOnlyList<PublicOrganizationResponse>>> GetPublicOrganizationsAsync(CancellationToken cancellationToken);

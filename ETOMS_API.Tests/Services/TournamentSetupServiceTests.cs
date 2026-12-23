@@ -2,6 +2,7 @@ using ETOMS_API.DTOs.TournamentSetup;
 using ETOMS_API.Exceptions;
 using ETOMS_API.Models;
 using ETOMS_API.Services.Impl;
+using ETOMS_API.Utils;
 
 namespace ETOMS_API.Tests.Services;
 
@@ -246,37 +247,53 @@ public class TournamentSetupServiceTests : IDisposable
         Assert.Equal("/uploads/banners/a.png", Reload(await _svc.CreateStep1GeneralInfoAsync(_organizer.AccountId, dto)).BannerUrl);
     }
 
-    // F5 ở bước 1 rồi lưu lại: không sinh giải trùng tên.
-    [Fact]
-    public async Task Step1_SameNameAgainWithin30Minutes_ReusesDraft()
+    // ===== Luật tên giải (23/12): duy nhất trong một tựa game — mọi BTC, cả bản nháp, không phân biệt hoa/thường =====
+
+    [Theory]
+    [InlineData("Giải Kiểm Thử Mùa Đông")]          // lưu lại y nguyên (trước 23/12 thì ghi đè bản nháp cũ)
+    [InlineData("giải kiểm thử MÙA ĐÔNG")]          // khác hoa/thường
+    [InlineData("  Giải   Kiểm Thử Mùa Đông  ")]    // khoảng trắng thừa
+    public async Task Step1_SameNameSameGame_Rejected_OldDraftUntouched(string again)
     {
         var first = await _svc.CreateStep1GeneralInfoAsync(_organizer.AccountId, Step1());
-        var second = await _svc.CreateStep1GeneralInfoAsync(_organizer.AccountId, Step1(format: "DOUBLE_ELIMINATION"));
-        Assert.Equal(first, second);
-        Assert.Equal(1, _t.Db.Tournaments.Count());
-        Assert.Equal("DOUBLE_ELIMINATION", Reload(first).Format);   // lần lưu sau ghi đè bản nháp
+        await Rejected<ConflictException>(() => _svc.CreateStep1GeneralInfoAsync(_organizer.AccountId, Step1(name: again, format: "DOUBLE_ELIMINATION")),
+            TournamentNameRule.TakenMessage);
+        Assert.Equal("SINGLE_ELIMINATION", Reload(first).Format);   // bản nháp cũ không bị ghi đè
     }
 
     [Fact]
-    public async Task Step1_SameNameButOldDraftPublishedOrOtherOrganizer_CreatesNew()
+    public async Task Step1_SameNameAsOtherOrganizersTournament_DraftOrPublished_Rejected()
     {
-        // Bản nháp cũ hơn 30 phút: tạo giải mới.
-        var old = await _svc.CreateStep1GeneralInfoAsync(_organizer.AccountId, Step1());
-        var t = Reload(old); t.CreatedAt = DateTime.UtcNow.AddMinutes(-31); _t.Db.SaveChanges();
-        var fresh = await _svc.CreateStep1GeneralInfoAsync(_organizer.AccountId, Step1());
-        Assert.NotEqual(old, fresh);
-
-        // Giải cùng tên đã công bố: không đè lên giải đã công bố.
-        t = Reload(fresh); t.Status = "PUBLISHED"; _t.Db.SaveChanges();
-        Assert.NotEqual(fresh, await _svc.CreateStep1GeneralInfoAsync(_organizer.AccountId, Step1()));
-
-        // Ban tổ chức khác đặt cùng tên: là giải của người đó.
         var other = _t.Player("Ban tổ chức khác", "ORGANIZER");
         Organization("CLB Khác", other, "CHAIR");
         var dto = Step1(); dto.OrganizationId = null;
-        var otherId = await _svc.CreateStep1GeneralInfoAsync(other.AccountId, dto);
-        Assert.Equal(other.AccountId, Reload(otherId).OrganizerAccountId);
-        Assert.Equal(4, _t.Db.Tournaments.Count());
+        var theirs = await _svc.CreateStep1GeneralInfoAsync(other.AccountId, dto);
+
+        await Rejected<ConflictException>(() => _svc.CreateStep1GeneralInfoAsync(_organizer.AccountId, Step1()), TournamentNameRule.TakenMessage);
+        var t = Reload(theirs); t.Status = "PUBLISHED"; _t.Db.SaveChanges();
+        await Rejected<ConflictException>(() => _svc.CreateStep1GeneralInfoAsync(_organizer.AccountId, Step1()), TournamentNameRule.TakenMessage);
+    }
+
+    [Fact]
+    public async Task Step1_SameNameOtherGameOrCancelledTournament_Allowed()
+    {
+        var first = await _svc.CreateStep1GeneralInfoAsync(_organizer.AccountId, Step1());
+        var lol = _t.Game();
+        var dto = Step1(); dto.GameId = lol.GameId;
+        var otherGame = await _svc.CreateStep1GeneralInfoAsync(_organizer.AccountId, dto);   // cùng tên, khác game: được
+        Assert.NotEqual(first, otherGame);
+
+        var t = Reload(first); t.Status = "CANCELLED"; _t.Db.SaveChanges();                   // giải đã hủy không giữ tên
+        var again = await _svc.CreateStep1GeneralInfoAsync(_organizer.AccountId, Step1());
+        Assert.Equal(3, _t.Db.Tournaments.Count());
+        Assert.Equal("Giải Kiểm Thử Mùa Đông", Reload(again).Name);
+    }
+
+    [Fact]
+    public async Task Step1_NameWhitespaceCollapsed()
+    {
+        var id = await _svc.CreateStep1GeneralInfoAsync(_organizer.AccountId, Step1(name: "  Giải   Xuân  2027 "));
+        Assert.Equal("Giải Xuân 2027", Reload(id).Name);
     }
 
     // ===== Bước 1 (quay lại sửa): UpdateStep1GeneralInfoAsync =====
@@ -309,6 +326,66 @@ public class TournamentSetupServiceTests : IDisposable
         var after = Reload(t.TournamentId);
         Assert.Equal(5, after.StarterCount);
         Assert.Equal(3, after.MaxSubstitutes);
+    }
+
+    [Fact]
+    public async Task UpdateStep1_RenameToTakenName_Rejected_KeepingOwnName_Allowed()
+    {
+        var mine = await DraftAsync();
+        await _svc.CreateStep1GeneralInfoAsync(_organizer.AccountId, Step1(name: "Giải Đã Có"));
+        await Rejected<ConflictException>(() => _svc.UpdateStep1GeneralInfoAsync(mine.TournamentId, _organizer.AccountId, Step1(name: "GIẢI ĐÃ CÓ")),
+            TournamentNameRule.TakenMessage);
+        // Giữ tên của chính mình, chỉ đổi thể thức: không bị coi là trùng với chính nó.
+        await _svc.UpdateStep1GeneralInfoAsync(mine.TournamentId, _organizer.AccountId, Step1(format: "ROUND_ROBIN"));
+        Assert.Equal("ROUND_ROBIN", Reload(mine.TournamentId).Format);
+    }
+
+    [Fact]
+    public async Task UpdateStep1_LegacyDuplicate_OtherFieldsStillEditable()
+    {
+        // Hai bản nháp trùng tên có từ trước luật 23/12 (như #272, #273): vẫn sửa được phần khác, không bị chặn.
+        var a = await DraftAsync();
+        var b = await _svc.CreateStep1GeneralInfoAsync(_organizer.AccountId, Step1(name: "Tạm"));
+        var t = Reload(b); t.Name = a.Name; _t.Db.SaveChanges();
+        await _svc.UpdateStep1GeneralInfoAsync(b, _organizer.AccountId, Step1(format: "DOUBLE_ELIMINATION"));
+        Assert.Equal("DOUBLE_ELIMINATION", Reload(b).Format);
+    }
+
+    [Fact]
+    public async Task UpdateStep1_ChangeGame_DropsRulesetOfOldGame_SameGameKeepsIt()
+    {
+        var t = await DraftAsync();
+        _t.Db.GameRulesets.Add(new GameRuleset
+        {
+            GameRulesetId = 900, GameId = _game.GameId, Name = "Bộ luật game cũ", MinStarters = 1, MaxStarters = 5, MaxSubstitutes = 2,
+            DefaultFormat = "SINGLE_ELIMINATION", AllowedEvidenceTypes = "IMAGE", MaxEvidenceFileSizeMb = 10, Status = "ACTIVE", CreatedAt = DateTime.UtcNow
+        });
+        _t.Db.TournamentRulesets.Add(new TournamentRuleset { TournamentId = t.TournamentId, GameRulesetId = 900, CreatedAt = DateTime.UtcNow });
+        _t.Db.SaveChanges();
+
+        await _svc.UpdateStep1GeneralInfoAsync(t.TournamentId, _organizer.AccountId, Step1(format: "DOUBLE_ELIMINATION"));
+        Assert.True(_t.Db.TournamentRulesets.Any(x => x.TournamentId == t.TournamentId));   // cùng game: giữ bộ luật
+
+        var lol = _t.Game();
+        var dto = Step1(); dto.GameId = lol.GameId;
+        await _svc.UpdateStep1GeneralInfoAsync(t.TournamentId, _organizer.AccountId, dto);
+        _t.Forget();
+        Assert.False(_t.Db.TournamentRulesets.Any(x => x.TournamentId == t.TournamentId));  // đổi game: gỡ bộ luật game cũ
+    }
+
+    // ===== Mở lại bản nháp trong trình tạo giải (GetDraftAsync) =====
+
+    [Fact]
+    public async Task GetDraft_ReturnsWhatWasSaved_PublishedConflict_MissingNotFound()
+    {
+        var t = await DraftAsync("HYBRID", groups: 2, advance: 2, maxTeams: 8);
+        var d = await _svc.GetDraftAsync(t.TournamentId);
+        Assert.Equal((t.Name, "HYBRID", (int?)2, (int?)2, 8, _game.GameId), (d.Name, d.Format, d.GroupCount, d.AdvancePerGroup, d.MaxTeams, d.GameId));
+        Assert.Equal(t.RegCloseAt, d.RegCloseAt);
+
+        t.Status = "PUBLISHED"; _t.Db.SaveChanges();
+        await Assert.ThrowsAsync<ConflictException>(() => _svc.GetDraftAsync(t.TournamentId));
+        await Assert.ThrowsAsync<NotFoundException>(() => _svc.GetDraftAsync(999_999));
     }
 
     // ===== Bước 2: thời gian + số đội (UpdateStep2TimelineAsync) =====

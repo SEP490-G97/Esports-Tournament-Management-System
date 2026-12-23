@@ -19,12 +19,14 @@
 
     function renderLinks() {
         var body = document.getElementById('affiliate-list');
+        var picked = affiliateSelect.value;   // giữ mã cộng tác viên đang gắn vào QR khi vẽ lại (tự cập nhật / tạo link mới)
         var options = ['<option value="">Link của ban tổ chức</option>'];
         links.forEach(function (link) {
             options.push('<option value="' + Ui.escapeHtml(link.code) + '">' +
                 Ui.escapeHtml(link.label) + ' · ' + Ui.escapeHtml(link.code) + '</option>');
         });
         affiliateSelect.innerHTML = options.join('');
+        if (picked && links.some(function (l) { return l.code === picked; })) affiliateSelect.value = picked;
         body.innerHTML = links.length ? links.map(function (link) {
             return '<tr><td>' + Ui.escapeHtml(link.label) + '<br><small>' + Ui.escapeHtml(link.code) + '</small></td>' +
                 '<td>' + link.visitCount + '</td><td>' + link.successfulRegistrations + '</td>' +
@@ -103,15 +105,18 @@
         });
     }
 
-    async function loadLinks() {
+    // quiet = lần tự cập nhật: lỗi thì giữ bảng cũ, không hiện thông báo đỏ.
+    async function loadLinks(quiet) {
         var tournamentId = selectedTournamentId();
         if (!tournamentId) return;
         try {
             var response = await Api.get('/api/marketing/tournaments/' + tournamentId + '/affiliate-links');
+            if (tournamentId !== selectedTournamentId()) return;   // người dùng vừa đổi giải trong lúc chờ
             links = response.data || [];
             renderLinks();
             updateAssetLinks();
         } catch (error) {
+            if (quiet === true) return;
             showFailure(error);
             links = [];
             renderLinks();
@@ -134,18 +139,23 @@
                 : '<option value="">Tài khoản hiện không quản lý giải nào</option>';
             if (!tournaments.length) return;
             await loadLinks();
+            // Thời gian thực: có người mở link cộng tác viên (lượt xem) hoặc đăng ký qua link (đơn thành công) → bảng tự đổi.
+            if (window.EtomsLive) EtomsLive.watch(['promotionlink:*', 'registration:*'], function () { return loadLinks(true); });
         } catch (error) {
             showFailure(error);
             tournamentSelect.innerHTML = '<option value="">Không thể tải giải đấu</option>';
         }
     });
 
-    tournamentSelect.addEventListener('change', loadLinks);
+    tournamentSelect.addEventListener('change', function () { loadLinks(); });
     affiliateSelect.addEventListener('change', updateAssetLinks);
     document.getElementById('affiliate-form').addEventListener('submit', async function (event) {
         event.preventDefault();
         var label = document.getElementById('affiliate-label').value.trim();
         if (!label || !selectedTournamentId()) return;
+        var submit = event.currentTarget.querySelector('[type="submit"]');
+        if (submit.disabled) return;
+        submit.disabled = true;   // bấm đúp không tạo hai link cùng tên
         try {
             await Api.post('/api/marketing/tournaments/' + selectedTournamentId() + '/affiliate-links', { label: label });
             document.getElementById('affiliate-label').value = '';
@@ -153,6 +163,8 @@
             await loadLinks();
         } catch (error) {
             showFailure(error);
+        } finally {
+            submit.disabled = false;
         }
     });
 })();

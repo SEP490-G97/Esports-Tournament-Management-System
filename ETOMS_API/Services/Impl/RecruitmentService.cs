@@ -1,4 +1,4 @@
-﻿using ETOMS_API.DTOs.Recruitment;
+using ETOMS_API.DTOs.Recruitment;
 using ETOMS_API.Exceptions;
 using ETOMS_API.Models;
 using ETOMS_API.Repositories; // Thư mục chứa EtomsDbContext
@@ -19,6 +19,14 @@ namespace ETOMS_API.Services.Impl
         public RecruitmentService(EtomsDbContext context)
         {
             _context = context;
+        }
+
+        // Lưu và đổi lỗi trùng của CSDL (bấm hai lần, hai đội cùng duyệt một người → UX_TeamMember_OneTeamPerGame)
+        // thành thông báo 409, không để DbUpdateException thoát ra thành lỗi 500.
+        private async Task SaveOrConflictAsync(string conflictMessage)
+        {
+            try { await _context.SaveChangesAsync(); }
+            catch (DbUpdateException) { throw new ConflictException(conflictMessage); }
         }
 
         // FA-01: Đăng tin tuyển thành viên (LFP)
@@ -197,7 +205,7 @@ namespace ETOMS_API.Services.Impl
             };
 
             _context.TeamMembers.Add(pendingMember);
-            await _context.SaveChangesAsync();
+            await SaveOrConflictAsync("Đơn ứng tuyển vừa được gửi hoặc bạn vừa vào một đội khác. Tải lại trang để xem trạng thái mới nhất.");
             return true;
         }
 
@@ -273,7 +281,7 @@ namespace ETOMS_API.Services.Impl
                     }
                 }
 
-                await _context.SaveChangesAsync();
+                await SaveOrConflictAsync("Không thể duyệt: người này vừa vào một đội khác trong tựa game. Tải lại trang để xem.");
                 await transaction.CommitAsync();
                 return true;
             }
@@ -338,7 +346,7 @@ namespace ETOMS_API.Services.Impl
                 IsRead = false,
                 SentAt = DateTime.UtcNow
             });
-            await _context.SaveChangesAsync();
+            await SaveOrConflictAsync("Lời mời vừa được gửi hoặc tuyển thủ vừa vào một đội khác. Tải lại trang để xem.");
             return true;
         }
 

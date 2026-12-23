@@ -14,6 +14,12 @@
             Ui.showAlert(flash, 'danger', 'Mã đội tuyển không hợp lệ.');
             return;
         }
+        await load(false);
+        // Thời gian thực: giải kết thúc (ghi thứ hạng) hoặc đội đổi tên → danh hiệu tự cập nhật tại chỗ.
+        if (window.EtomsLive) EtomsLive.watch(['team:' + teamId, 'tournament:*', 'registration:*'], function () { return load(true); });
+    });
+
+    async function load(quiet) {
         try {
             var response = await Api.get('/api/rankings/teams/' + teamId);
             var team = response.data;
@@ -35,7 +41,7 @@
                 }
             });
         } catch (error) {
-            Ui.showAlert(flash, 'danger', (error && error.message) || 'Không thể tải hồ sơ đội tuyển.');
+            if (!quiet) Ui.showAlert(flash, 'danger', (error && error.message) || 'Không thể tải hồ sơ đội tuyển.');
         }
-    });
+    }
 })();

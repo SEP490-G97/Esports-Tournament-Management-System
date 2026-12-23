@@ -287,6 +287,29 @@
         } catch (error) {
             document.getElementById('organization-detail').innerHTML = '';
             showFailure(error, 'Không thể tải hồ sơ đơn vị.');
+            return;
         }
+        // Thời gian thực: thành viên nhận lời mời, giải mới của đơn vị, Admin duyệt / đình chỉ → tự vẽ lại tại chỗ.
+        // Vai trò của chính mình đổi (được mời, thành chủ nhiệm, bị gỡ) thì khung quản lý khác hẳn → tải lại trang.
+        var roleKey = function (list) {
+            var m = (list || []).find(function (x) { return x.accountId === currentUserId; });
+            return m ? m.role + '/' + m.status : '';
+        };
+        var myRole = roleKey(members);
+        if (window.EtomsLive) EtomsLive.watch(null, async function () {
+            try {
+                var r = await Promise.all([
+                    Api.get('/api/organizations/' + organizationId),
+                    Api.get('/api/organizations/' + organizationId + '/members')
+                ]);
+                var fresh = r[1].data || [];
+                if (roleKey(fresh) !== myRole) { location.reload(); return; }
+                members = fresh;
+                renderOrganization(r[0].data);
+                var mine = members.find(function (m) { return m.accountId === currentUserId && m.status === 'ACTIVE'; });
+                renderTournaments(r[0].data.tournaments || [], !!mine && (mine.role === 'CHAIR' || mine.role === 'TOURNAMENT_OPERATOR'));
+                if (!document.getElementById('organization-controls').hidden) renderMembers();
+            } catch (e) { }
+        }, { guard: '#organization-controls' });
     });
 })();

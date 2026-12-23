@@ -6,6 +6,18 @@
     padding: clamp(1.5rem, 5vw, 4rem);
 }
 
+/* Nền khung luôn tối (gradient cố định) nên chữ bên trong luôn sáng — kể cả ở giao diện sáng, nơi tiêu đề / đoạn văn / nút
+   viền mặc định đổi sang chữ đen (23/12: trang giới thiệu giải gửi cho người khác bị chữ đen trên nền tối). */
+.i3-hero h1, .i3-hero h2, .i3-hero h3, .i3-hero strong { color: #f5f7fc; }
+.i3-hero p, .i3-hero .lead, .i3-hero .text-muted, .i3-hero .muted, .i3-hero small { color: rgba(231, 237, 248, .84) !important; }
+.i3-hero .btn-ghost, .i3-hero .btn-outline-light, .i3-hero .btn-secondary {
+    color: #f5f7fc;
+    border-color: rgba(255, 255, 255, .38);
+    background: rgba(255, 255, 255, .06);
+}
+.i3-hero .btn-ghost:hover, .i3-hero .btn-ghost:focus-visible { color: #fff; border-color: rgba(255, 255, 255, .6); background: rgba(255, 255, 255, .14); }
+.i3-hero .btn.disabled, .i3-hero .btn:disabled { color: rgba(245, 247, 252, .72); border-color: rgba(255, 255, 255, .25); opacity: 1; }
+
 .i3-surface {
     border: 1px solid var(--border);
     border-radius: 1rem;

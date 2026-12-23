@@ -83,6 +83,7 @@
         }
     }
 
+    var scrollWired = false;
     function render(versions) {
         // Người xem đọc MỘT bản (bản hiện hành); chỉ khi có nhiều phiên bản mới hiện ô chọn để xem bản cũ.
         var newest = versions[0].version;
@@ -95,7 +96,9 @@
         var right = document.getElementById('version-right');
         if (right) right.addEventListener('change', function () { loadInto('content-right', right.value); });
         document.getElementById('rb-print').addEventListener('click', function () { window.print(); });
-        // Thanh tiến độ đọc trong mục lục: phần nội dung đã cuộn qua
+        // Thanh tiến độ đọc trong mục lục: phần nội dung đã cuộn qua (gắn một lần — trang vẽ lại khi có phiên bản mới).
+        if (scrollWired) { loadInto('content-right', newest); return; }
+        scrollWired = true;
         var raf = 0;
         window.addEventListener('scroll', function () {
             if (raf) return;
@@ -117,11 +120,21 @@
             return;
         }
 
+        await load();
+        // Thời gian thực: BTC lưu phiên bản thể lệ mới → danh sách phiên bản và nội dung tự cập nhật.
+        if (window.EtomsLive) EtomsLive.watch(null, load);
+    });
+
+    // Bản đang hiển thị (phiên bản mới nhất + file PDF): giải đổi việc khác (đơn, trận) thì không vẽ lại — người đọc giữ chỗ đang đọc.
+    var shownKey = null;
+    async function load() {
         try {
             var rulebook = await Api.get('/api/tournaments/' + tournamentId + '/rulebook');
-            document.getElementById('page-title').textContent = 'Thể lệ ' + (/^giải\s/i.test(rulebook.tournamentName || '') ? '' : 'giải ') + rulebook.tournamentName;
-
             var versions = await Api.get('/api/tournaments/' + tournamentId + '/rulebook/versions');
+            var key = (versions.length ? versions[0].version : 0) + '|' + versions.length + '|' + (rulebook.pdfUrl || '') + '|' + (rulebook.content ? 1 : 0);
+            if (key === shownKey) return;
+            shownKey = key;
+            document.getElementById('page-title').textContent = 'Thể lệ ' + (/^giải\s/i.test(rulebook.tournamentName || '') ? '' : 'giải ') + rulebook.tournamentName;
             var pdf = Ui.safeUrl(rulebook.pdfUrl);
             // File PDF thể lệ (nếu Ban tổ chức tải lên) hiện ngay đầu trang.
             var pdfBar = pdf ? '<div class="card-etoms mb-3"><div class="body d-flex flex-wrap align-items-center justify-content-between gap-2">' +
@@ -137,5 +150,5 @@
             if (err.status === 404) showEmpty('Không tìm thấy giải đấu', 'Giải không tồn tại hoặc chưa được công khai.');
             else showEmpty('Không tải được thể lệ', err.message);
         }
-    });
+    }
 })();

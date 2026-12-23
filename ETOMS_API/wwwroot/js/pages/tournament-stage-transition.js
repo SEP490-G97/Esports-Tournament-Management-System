@@ -176,10 +176,12 @@
         }
     }
 
+    var initialOrders = '{}';
     function load(board) {
         undecided = board;
         orders = {};
         blockingTies(board).forEach(function (x) { orders[x.tie.tieKey] = x.tie.teamIds.slice(); });
+        initialOrders = JSON.stringify(orders);
         render(board);
     }
 
@@ -199,6 +201,12 @@
             if (err.status === 404) showEmpty('Không tìm thấy giải đấu', 'Giải không tồn tại.');
             else if (err.status === 403) showEmpty('Bạn không thể chuyển giai đoạn cho giải này', 'Chỉ Ban tổ chức của giải được tạo nhánh loại trực tiếp.');
             else showEmpty('Không tải được vòng bảng', err.message);
+            return;
         }
+        // Thời gian thực: trận vòng bảng vừa có kết quả → bảng điểm tự cập nhật. BTC đang xếp dở thứ tự đội bằng điểm thì chờ.
+        if (window.EtomsLive) EtomsLive.watch(null, async function () {
+            if (JSON.stringify(orders) !== initialOrders) return;
+            try { load((await Api.get('/api/tournaments/' + tournamentId + '/stage-transition')).data); } catch (e) { }
+        });
     });
 })();

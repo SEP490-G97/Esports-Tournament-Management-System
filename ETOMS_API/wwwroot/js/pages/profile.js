@@ -805,5 +805,10 @@
         if (failures.length) {
             showError(flash, failures[0].reason, 'Một số thông tin hồ sơ không tải được.');
         }
+        // Thời gian thực: tài khoản của mình đổi (Admin duyệt đơn BTC, xác minh giấy tờ), vào / rời đội, trận vừa có kết quả
+        // → các mục tự tải lại tại chỗ. Đang sửa dở một form trong trang thì chờ lưu xong.
+        if (window.EtomsLive) EtomsLive.watch(['account:' + accountId, 'teammember:*', 'match:*'], function () {
+            return Promise.allSettled(sections.map(function (load) { return load(); }));
+        }, { guard: 'main', min: 10000 });
     });
 })();

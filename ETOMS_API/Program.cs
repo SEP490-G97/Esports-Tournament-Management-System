@@ -122,6 +122,7 @@ LocalMySql.EnsureStarted(mysqlConnectionString, cfg, LoggerFactory.Create(b => b
 // như ApiControllerBase, thông báo tiếng Việt, khóa field viết hoa chữ đầu để khớp data-field-error.
 // Token huỷ của action không theo việc người dùng chuyển trang (xem Utils/RunToCompletionCancellationBinder.cs).
 builder.Services.AddControllers(o => o.ModelBinderProviders.Insert(0, new RunToCompletionCancellationBinderProvider()))
+    .AddJsonOptions(o => o.JsonSerializerOptions.Converters.Add(new ETOMS_API.Utils.CleanStringJsonConverter()))
     .ConfigureApiBehaviorOptions(o =>
 {
     o.InvalidModelStateResponseFactory = ctx =>
@@ -141,7 +142,7 @@ builder.Services.AddControllers(o => o.ModelBinderProviders.Insert(0, new RunToC
             fieldErrors[field] = key.StartsWith("$") || raw.Contains("Path: $") || entry.Errors[0].Exception is not null
                 || raw.Contains("is not valid") || raw.Contains("is invalid")
                 ? "Giá trị không hợp lệ (sai định dạng hoặc quá lớn)."
-                : raw.Contains("is required") ? "Trường này là bắt buộc." : raw;
+                : raw.Contains("is required") ? "Trường này là bắt buộc." : ETOMS_API.Utils.ValidationText.ToVietnamese(field, raw);
         }
         var message = fieldErrors.Values.Any(v => v.StartsWith("Giá trị không hợp lệ"))
             ? "Dữ liệu chưa hợp lệ: có ô nhập sai định dạng hoặc giá trị quá lớn. Vui lòng kiểm tra lại."

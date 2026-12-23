@@ -256,6 +256,18 @@
         catch (err) { /* thẻ tiến trình lỗi không chặn phần còn lại của bảng điều hành */ }
     }
 
+    // Số liệu bảng điều hành (đơn chờ duyệt, điểm danh, tranh chấp, lệ phí). quiet = lần tự cập nhật: lỗi thì giữ số cũ.
+    async function loadDashboard(quiet) {
+        try {
+            render(await Api.get('/api/tournaments/' + tournamentId + '/dashboard'));
+        } catch (err) {
+            if (quiet) return;
+            if (err.status === 404) showEmpty('Không tìm thấy giải đấu', 'Giải không tồn tại.');
+            else if (err.status === 403) showEmpty('Bạn không thể xem bảng điều hành này', 'Chỉ Ban tổ chức của giải được xem.');
+            else showEmpty('Không tải được số liệu của giải', err.message);
+        }
+    }
+
     document.addEventListener('DOMContentLoaded', async function () {
         var me = await Ui.requireAuth();
         if (!me) return;
@@ -268,12 +280,9 @@
 
         Ui.consumeFlash(document.getElementById('flash'));
         loadLifecycle();
-        try {
-            render(await Api.get('/api/tournaments/' + tournamentId + '/dashboard'));
-        } catch (err) {
-            if (err.status === 404) showEmpty('Không tìm thấy giải đấu', 'Giải không tồn tại.');
-            else if (err.status === 403) showEmpty('Bạn không thể xem bảng điều hành này', 'Chỉ Ban tổ chức của giải được xem.');
-            else showEmpty('Không tải được số liệu của giải', err.message);
-        }
+        await loadDashboard(false);
+        // Thời gian thực: đội gửi đơn, điểm danh, báo cáo, mở tranh chấp ở nơi khác → số liệu tự đổi, không tải lại trang.
+        // Đang điền dở form gia hạn thì chờ điền xong mới vẽ lại (không mất ngày giờ đang chọn).
+        if (window.EtomsLive) EtomsLive.watch(null, function () { loadLifecycle(); return loadDashboard(true); }, { guard: '#lc-extend' });
     });
 })();

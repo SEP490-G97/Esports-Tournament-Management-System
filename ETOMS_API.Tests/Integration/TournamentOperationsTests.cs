@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using ETOMS_API.Tests.Integration.Infrastructure;
@@ -271,6 +271,14 @@ public class TournamentOperationsTests(ApiFixture api)
 
         var share = await api.Anonymous().GetAsync($"/share/tournaments/{tid}");
         Assert.Equal(HttpStatusCode.OK, share.StatusCode);
-        Assert.Contains("og:title", await share.Content.ReadAsStringAsync());
+        var shareHtml = await share.Content.ReadAsStringAsync();
+        Assert.Contains("og:title", shareHtml);
+        Assert.DoesNotContain("ETOMS</h1>", shareHtml);   // tiêu đề lớn là tên giải, "· ETOMS" chỉ ở thẻ <title>
+
+        // 23/12: link chia sẻ sai → trang báo lỗi HTML có nút về danh sách giải (trước đây một dòng chữ thô trên nền trắng).
+        var missing = await api.Anonymous().GetAsync("/share/tournaments/999999999");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Equal("text/html", missing.Content.Headers.ContentType?.MediaType);
+        Assert.Contains("/tournament/index.html", await missing.Content.ReadAsStringAsync());
     }
 }

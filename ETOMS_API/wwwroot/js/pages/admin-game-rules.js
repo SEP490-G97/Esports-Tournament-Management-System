@@ -225,6 +225,11 @@
         } catch (err) {
             if (err.status === 403) showEmpty('Bạn không có quyền vào trang này', 'Chỉ quản trị viên hệ thống được khai bộ luật thi đấu.');
             else showEmpty('Không tải được danh sách tựa game', err.message);
+            return;
         }
+        // Thời gian thực: Admin khác sửa luật / bộ luật mẫu → danh sách tự cập nhật. Đang sửa form thì chờ lưu xong.
+        if (window.EtomsLive) EtomsLive.watch(['game:*', 'gameruleset:*', 'gamemap:*', 'gameposition:*'], async function () {
+            try { var b = await Api.get('/api/game-rules'); games = b.games; renderList(b.rulesetError); } catch (e) { }
+        }, { guard: 'main form' });
     });
 })();

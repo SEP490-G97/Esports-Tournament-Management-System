@@ -1,4 +1,4 @@
-﻿using ETOMS_API.DTOs.TournamentSetup;
+using ETOMS_API.DTOs.TournamentSetup;
 using ETOMS_API.Exceptions;
 using ETOMS_API.Models;
 using ETOMS_API.Repositories;
@@ -31,8 +31,7 @@ namespace ETOMS_API.Services.Impl
         private const int MinTeams = 4;
         private const int MaxTeamsLimit = 128;
 
-        // Bấm Lưu lại ở bước 1 (sau F5) trong khoảng này thì dùng lại bản nháp vừa tạo thay vì tạo giải trùng tên.
-        private static readonly TimeSpan ReuseDraftWindow = TimeSpan.FromMinutes(30);
+
 
         // =====================================================================
         // Bước 1 — thông tin chung + thể thức (TOUR-01, TOUR-03, TOUR-04)
@@ -44,16 +43,23 @@ namespace ETOMS_API.Services.Impl
         {
             var v = await ValidateStep1Async(organizerAccountId, dto);
 
-            // F5 / bấm Lưu lần nữa làm trang mất mã bản nháp vừa tạo → trước 22/12 sinh thêm giải trùng tên (#272, #273).
-            var recent = await FindRecentDraftAsync(organizerAccountId, v.Name);
-            if (recent != null)
+            // Tên giải duy nhất trong một tựa game (TournamentNameRule). Trước 23/12 lưu trùng tên trong 30 phút thì GHI ĐÈ
+            // bản nháp cũ (kể cả đổi game của nó) để chống F5 — nay trang giữ mã bản nháp trên địa chỉ (?id=) nên F5 không mất.
+            await TournamentNameRule.Gate.WaitAsync();
+            try
             {
-                ApplyStep1(recent, v, gameChanged: recent.GameId != v.Game.GameId);
-                recent.BannerUrl = UploadedBanner(dto.BannerUrl) ?? recent.BannerUrl;
-                await _context.SaveChangesAsync();
-                return recent.TournamentId;
+                if (await TournamentNameRule.IsTakenAsync(_context.Tournaments, v.Name, v.Game.GameId))
+                    throw new ConflictException(TournamentNameRule.TakenMessage);
+                return await AddDraftAsync(organizerAccountId, dto, v);
             }
+            finally
+            {
+                TournamentNameRule.Gate.Release();
+            }
+        }
 
+        private async Task<int> AddDraftAsync(int organizerAccountId, Step1GeneralInfoDto dto, Step1Values v)
+        {
             var today = DateTime.UtcNow.Date;
             var tournament = new Tournament
             {
@@ -87,9 +93,46 @@ namespace ETOMS_API.Services.Impl
         {
             var tournament = await LoadDraftAsync(tournamentId, "Giải đấu không tồn tại hoặc đã công bố — sửa ở trang Sửa thông tin.");
             var v = await ValidateStep1Async(tournament.OrganizerAccountId, dto);
-            ApplyStep1(tournament, v, gameChanged: tournament.GameId != v.Game.GameId);
-            await _context.SaveChangesAsync();
-            return true;
+
+            await TournamentNameRule.Gate.WaitAsync();
+            try
+            {
+                // Chỉ kiểm trùng khi đổi tên hoặc tựa game: bản nháp trùng có từ trước luật này vẫn sửa được phần khác.
+                if (TournamentNameRule.Changes(tournament, v.Name, v.Game.GameId)
+                    && await TournamentNameRule.IsTakenAsync(_context.Tournaments, v.Name, v.Game.GameId, tournamentId))
+                    throw new ConflictException(TournamentNameRule.TakenMessage);
+
+                var gameChanged = tournament.GameId != v.Game.GameId;
+                ApplyStep1(tournament, v, gameChanged);
+                // Bộ luật chọn ở bước 5 thuộc tựa game cũ — gỡ đi (cùng cách trang Sửa thông tin); xuất bản sẽ gắn bộ luật
+                // mặc định của game mới nếu người dùng không chọn lại.
+                if (gameChanged)
+                    _context.TournamentRulesets.RemoveRange(_context.TournamentRulesets.Where(x => x.TournamentId == tournamentId));
+                await _context.SaveChangesAsync();
+                return true;
+            }
+            finally
+            {
+                TournamentNameRule.Gate.Release();
+            }
+        }
+
+        // Mở lại bản nháp trong trình tạo giải (trang gọi GET api/TournamentSetup/{id} khi địa chỉ có ?id=).
+        public async Task<SetupDraftDto> GetDraftAsync(int tournamentId)
+        {
+            var t = await _context.Tournaments.AsNoTracking().FirstOrDefaultAsync(x => x.TournamentId == tournamentId)
+                ?? throw new NotFoundException("Không tìm thấy giải đấu.");
+            if (t.Status != "DRAFT")
+                throw new ConflictException("Giải đã công bố — sửa ở trang Sửa thông tin thay vì trình tạo giải.");
+            return new SetupDraftDto
+            {
+                TournamentId = t.TournamentId, Name = t.Name, Description = t.Description, GameId = t.GameId,
+                OrganizationId = t.OrganizationId, Format = t.Format, GroupCount = t.GroupCount, AdvancePerGroup = t.AdvancePerGroup,
+                HasThirdPlaceMatch = t.HasThirdPlaceMatch, BannerUrl = t.BannerUrl,
+                RegOpenAt = t.RegOpenAt, RegCloseAt = t.RegCloseAt, StartAt = t.StartAt, EndAt = t.EndAt, MaxTeams = t.MaxTeams,
+                EntryFee = t.EntryFee, BankAccountInfo = t.BankAccountInfo, PrizeStructure = t.PrizeStructure,
+                RequireIdentityDocument = t.RequireIdentityDocument, RequireInGameName = t.RequireInGameName
+            };
         }
 
         // Dữ liệu bước 1 đã kiểm xong, sẵn sàng ghi vào Tournament.
@@ -123,7 +166,7 @@ namespace ETOMS_API.Services.Impl
 
         private async Task<Step1Values> ValidateStep1Async(int organizerAccountId, Step1GeneralInfoDto dto)
         {
-            var name = (dto.Name ?? "").Trim();
+            var name = TournamentNameRule.Normalize(dto.Name);
             if (name.Length < 3 || name.Length > 200)
                 throw new BadRequestException("Tên giải đấu phải từ 3 đến 200 ký tự.");
 
@@ -183,14 +226,7 @@ namespace ETOMS_API.Services.Impl
             return mine.Count == 1 ? mine[0] : throw new BadRequestException("Hãy chọn đơn vị tổ chức đứng tên giải.");
         }
 
-        private Task<Tournament?> FindRecentDraftAsync(int organizerAccountId, string name)
-        {
-            var since = DateTime.UtcNow - ReuseDraftWindow;
-            return _context.Tournaments
-                .Where(t => t.OrganizerAccountId == organizerAccountId && t.Status == "DRAFT" && t.Name == name && t.CreatedAt >= since)
-                .OrderByDescending(t => t.TournamentId)
-                .FirstOrDefaultAsync();
-        }
+
 
         // =====================================================================
         // Bước 2 — thời gian + số đội (TOUR-02)
@@ -268,7 +304,7 @@ namespace ETOMS_API.Services.Impl
         public async Task<bool> UpdateStep3BoConfigAsync(int tournamentId, Step3BoConfigDto dto)
         {
             var tournament = await LoadDraftAsync(tournamentId, "Giải đấu không ở trạng thái hợp lệ để chỉnh sửa.");
-            if (dto?.RoundConfigs == null)
+            if (dto?.RoundConfigs == null || dto.RoundConfigs.Any(r => r is null))
                 throw new BadRequestException("Thiếu cấu hình Best of.");
             if (dto.RoundConfigs.Any(r => r.BestOf is not (1 or 3 or 5 or 7)))
                 throw new BadRequestException("Số ván mỗi trận (Best of) chỉ được là 1, 3, 5 hoặc 7.");
@@ -377,6 +413,8 @@ namespace ETOMS_API.Services.Impl
         public async Task<bool> FinalizeStep5PublishAsync(int tournamentId, Step5RequirementDto dto)
         {
             var tournament = await LoadDraftAsync(tournamentId, "Giải đấu không tồn tại hoặc đã được công bố.", conflict: true);
+            if (await TournamentNameRule.IsTakenAsync(_context.Tournaments, tournament.Name, tournament.GameId, tournamentId))
+                throw new ConflictException(TournamentNameRule.TakenMessage);
             ApplyRequirements(tournament, dto);
             tournament.Status = "PUBLISHED";
             // Chưa chọn bộ luật thì gắn bộ luật mặc định của game (để đội xếp được vị trí trong đội hình).

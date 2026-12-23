@@ -1,4 +1,4 @@
-﻿// Services/Interface/ITournamentSetupService.cs
+// Services/Interface/ITournamentSetupService.cs
 using ETOMS_API.DTOs.TournamentSetup;
 
 namespace ETOMS_API.Services.Interface
@@ -7,6 +7,8 @@ namespace ETOMS_API.Services.Interface
     {
         Task<int> CreateStep1GeneralInfoAsync(int organizerAccountId, Step1GeneralInfoDto dto);
         Task<bool> UpdateStep1GeneralInfoAsync(int tournamentId, int organizerAccountId, Step1GeneralInfoDto dto);
+        // Mở lại trình tạo giải cho bản nháp (F5 không mất); giải đã công bố thì sửa ở trang Sửa thông tin.
+        Task<SetupDraftDto> GetDraftAsync(int tournamentId);
         Task<bool> UpdateStep2TimelineAsync(int tournamentId, Step2TimelineDto dto);
         Task<OrganizerIdentityDto> GetOrganizerIdentityAsync(int accountId);
         Task<Step3BoBoardDto> GetStep3BoConfigAsync(int tournamentId);

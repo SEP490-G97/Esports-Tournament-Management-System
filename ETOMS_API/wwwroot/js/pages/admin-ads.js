@@ -262,5 +262,10 @@
         if (location.hash === '#thong-bao') selectTab('ann');
         if (location.hash === '#mau-noi-dung') selectTab('tpl');
         loadBanners();
+        // Thời gian thực: Admin khác thêm / sửa banner, gửi thông báo → danh sách tự cập nhật. Đang soạn banner thì chờ lưu xong.
+        if (window.EtomsLive) EtomsLive.watch(['systembanner:*', 'systemannouncement:*', 'promotionlink:*'], function () {
+            loadBanners();
+            if (!el('panel-ann') || !el('panel-ann').hidden) loadAnnouncements();
+        }, { guard: '#banner-editor' });
     });
 })();

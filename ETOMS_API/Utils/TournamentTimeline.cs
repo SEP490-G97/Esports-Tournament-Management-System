@@ -10,8 +10,16 @@ public static class TournamentTimeline
     public static readonly TimeSpan MinDuration = TimeSpan.FromHours(1);
 
     // Trả về (tên trường, câu báo lỗi) nếu sai; null nếu hợp lệ. Thời điểm đều là UTC.
+    // 23/12 (bộ quét dữ liệu nhập bừa): năm 0001 / 9999 lọt qua mọi so sánh trước-sau; chặn ngày vô nghĩa ở một chỗ.
+    public const string UnreasonableMessage = "Ngày giờ không hợp lệ. Hãy chọn ngày trong khoảng năm 2000 – 2100.";
+    public static bool Unreasonable(DateTime d) => d.Year < 2000 || d.Year > 2100;
+
     public static (string Field, string Message)? Check(DateTime open, DateTime close, DateTime start, DateTime? end)
     {
+        if (Unreasonable(open)) return ("RegOpenAt", UnreasonableMessage);
+        if (Unreasonable(close)) return ("RegCloseAt", UnreasonableMessage);
+        if (Unreasonable(start)) return ("StartAt", UnreasonableMessage);
+        if (end is DateTime e0 && Unreasonable(e0)) return ("EndAt", UnreasonableMessage);
         if (open >= close) return ("RegCloseAt", "Thời gian đóng đăng ký phải sau thời gian mở đăng ký.");
         if (close - open < MinRegistrationWindow)
             return ("RegCloseAt", "Thời gian nhận đăng ký phải kéo dài ít nhất 1 ngày (đóng đăng ký sau mở đăng ký từ 24 giờ trở lên).");
