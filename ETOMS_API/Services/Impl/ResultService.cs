@@ -30,6 +30,10 @@ public class ResultService : IResultService
 
     private static readonly string[] OpenMatchStatuses = { "PENDING", "READY", "LIVE", "WAITING_REPORT" };
 
+    // BR-RES-08: trận đã xác nhận phải có đội thắng. Tỉ số hòa thì "ScoreA > ScoreB ? A : B" sẽ âm thầm cho đội B thắng,
+    // nên chặn ở mọi chỗ nhận tỉ số chung cuộc (báo cáo, phán quyết, khiếu nại) — trang Tranh chấp cũng báo đúng câu này.
+    internal const string TieMessage = "Phải có đội thắng: hai tỉ số không được bằng nhau.";
+
     // Trận chỉ nhận báo cáo tỉ số khi đã DIỄN RA: cả hai đội điểm danh xong (READY trở đi) và đã tới giờ thi đấu.
     // Trả về lý do chưa báo cáo được, hoặc null nếu được báo cáo.
     private static string? NotStartedReason(Match match, DateTime nowUtc)
@@ -146,28 +150,8 @@ public class ResultService : IResultService
         if (evidenceFiles.Count == 0)
             return Result.Failure("Vui lòng đính kèm ảnh hoặc file minh chứng.");
 
-        // Quy đổi góc nhìn đội trưởng (đội tôi/đội đối thủ) sang đúng cột TeamA/TeamB của Match.
-        int scoreA, scoreB;
-        if (myTeamId == match.TeamAid) { scoreA = request.MyScore; scoreB = request.OpponentScore; }
-        else { scoreA = request.OpponentScore; scoreB = request.MyScore; }
-
-        // Góp ý 30/11: báo cáo theo TỪNG VÁN (M = đội mình, O = đối thủ). Hệ thống kiểm đúng luật BoN, tự đếm tỉ số chung
-        // cuộc và lưu danh sách ván dạng A/B để khi lệch thì so được từng ván.
-        var perGameStored = request.PerGameScores;
-        if (!string.IsNullOrWhiteSpace(request.GameWinners))
-        {
-            var mine = myTeamId == match.TeamAid ? 'A' : 'B';
-            var opp = mine == 'A' ? 'B' : 'A';
-            var tokens = request.GameWinners.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Select(t => t.ToUpperInvariant()).ToList();
-            if (tokens.Count == 0 || tokens.Any(t => t is not ("M" or "O")))
-                return Result.FieldFailure(nameof(request.GameWinners), "Chọn đội thắng của từng ván.");
-            var winners = tokens.Select(t => t == "M" ? mine : opp).ToList();
-            if (PerGameResult.Validate(winners, match.BestOf) is { } bad)
-                return Result.FieldFailure(nameof(request.GameWinners), bad);
-            (scoreA, scoreB) = PerGameResult.Count(winners);
-            perGameStored = PerGameResult.ToStored(winners);
-        }
+        var (scoreA, scoreB, perGameStored, scoreError) = ReportedScores(request, match, myTeamId.Value);
+        if (scoreError is not null) return scoreError;
 
         var report = new MatchReport
         {
@@ -225,6 +209,33 @@ public class ResultService : IResultService
             : "Đã nộp báo cáo thành công. Chờ đội đối thủ nộp báo cáo.");
     }
 
+    // Tỉ số của một báo cáo, quy đổi từ góc nhìn đội trưởng (đội tôi / đối thủ) sang đúng cột TeamA / TeamB của trận.
+    // Góp ý 30/11: báo cáo theo TỪNG VÁN (M = đội mình, O = đối thủ): hệ thống kiểm đúng luật BoN, tự đếm tỉ số chung cuộc
+    // và lưu danh sách ván dạng A/B để khi lệch thì so được từng ván. Không gửi từng ván thì dùng tỉ số chung cuộc (không được hòa).
+    private static (int ScoreA, int ScoreB, string? PerGame, Result? Error) ReportedScores(SubmitReportRequest request, Match match, int myTeamId)
+    {
+        bool iAmA = myTeamId == match.TeamAid;
+        if (string.IsNullOrWhiteSpace(request.GameWinners))
+        {
+            if (request.MyScore == request.OpponentScore)
+                return (0, 0, null, Result.FieldFailure(nameof(request.MyScore), TieMessage));
+            return iAmA ? (request.MyScore, request.OpponentScore, request.PerGameScores, null)
+                        : (request.OpponentScore, request.MyScore, request.PerGameScores, null);
+        }
+
+        var mine = iAmA ? 'A' : 'B';
+        var opp = iAmA ? 'B' : 'A';
+        var tokens = request.GameWinners.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(t => t.ToUpperInvariant()).ToList();
+        if (tokens.Count == 0 || tokens.Any(t => t is not ("M" or "O")))
+            return (0, 0, null, Result.FieldFailure(nameof(request.GameWinners), "Chọn đội thắng của từng ván."));
+        var winners = tokens.Select(t => t == "M" ? mine : opp).ToList();
+        if (PerGameResult.Validate(winners, match.BestOf) is { } bad)
+            return (0, 0, null, Result.FieldFailure(nameof(request.GameWinners), bad));
+        var (a, b) = PerGameResult.Count(winners);
+        return (a, b, PerGameResult.ToStored(winners), null);
+    }
+
     // ===== RES-02 (UC-28) =====
 
     public async Task ReconcileAsync(int matchId)
@@ -268,66 +279,78 @@ public class ResultService : IResultService
         }
 
         if (agree)
-        {
-            match.ScoreA = repA.ReportedScoreA;
-            match.ScoreB = repA.ReportedScoreB;
-            match.WinnerTeamId = repA.ReportedScoreA > repA.ReportedScoreB ? match.TeamAid : match.TeamBid;
-            match.Status = "VERIFIED";
-            match.ResultSource = "AUTO_MATCHED";
-            match.VerifiedAt = DateTime.UtcNow;
-            _uow.Repository<Match>().Update(match);
+            return await VerifyAgreedReportsAsync(match, repA, repB, reports);
 
-            foreach (var r in reports) { r.Status = "MATCHED"; _uow.Repository<MatchReport>().Update(r); }
-
-            await _uow.Repository<AuditLog>().AddAsync(new AuditLog
-            {
-                ActorAccountId = null,
-                TournamentId = match.TournamentId,
-                ActionType = "AUTO_VERIFY",
-                ObjectType = "MATCH",
-                ObjectId = match.MatchId,
-                AfterValue = $"ScoreA={match.ScoreA};ScoreB={match.ScoreB};WinnerTeamId={match.WinnerTeamId}",
-                Reason = "Hai báo cáo mù khớp nhau."
-            });
-
-            // Hai báo cáo cùng danh sách ván → ghi kết quả từng ván của trận (MatchGame) để xem lại.
-            var gA = PerGameResult.ParseStored(repA.PerGameScores);
-            var gB = PerGameResult.ParseStored(repB.PerGameScores);
-            if (gA is not null && gB is not null && gA.SequenceEqual(gB)) await SaveGameWinnersAsync(match, gA, null);
-
-            await _uow.SaveChangesAsync();
-            return match.WinnerTeamId;
-        }
-        else if (live is not null)
+        if (live is not null)
         {
             // 14/12 (chốt TH4, TH5 của nhóm): hai báo cáo lệch nhau thì LUÔN mở tranh chấp, kể cả khi trọng tài đã ghi tỉ số
             // trực tiếp. Trước đây hệ thống tự xác nhận theo trọng tài (góp ý 30/11) nên đội nhận tin "lệch" còn trọng tài thấy
             // trận đã chốt đúng như mình ghi ("khớp"), không có tranh chấp nào. Nay nói rõ đội nào khớp / lệch với trọng tài.
-            var (la, lb) = PerGameResult.Count(live);
-            var names = await _uow.Repository<Team>().Query().AsNoTracking()
-                .Where(t => t.TeamId == match.TeamAid || t.TeamId == match.TeamBid)
-                .ToDictionaryAsync(t => t.TeamId, t => t.Name);
-            string Name(int teamId) => names.TryGetValue(teamId, out var n) ? n : "Một đội";
-            var okRep = reports.FirstOrDefault(r => SameAsLive(r, live));
-            string detail = okRep is not null
-                // TH5: một đội khớp trọng tài, đội kia lệch
-                ? $"báo cáo của {Name(okRep.TeamId)} ({okRep.ReportedScoreA}-{okRep.ReportedScoreB}) khớp kết quả trọng tài ghi trong trận ({la}-{lb}), " +
-                  $"còn báo cáo của {Name(reports.First(r => r != okRep).TeamId)} ({reports.First(r => r != okRep).ReportedScoreA}-{reports.First(r => r != okRep).ReportedScoreB}) bị lệch"
-                // TH4: cả hai đội đều lệch với trọng tài và lệch nhau
-                : $"hai đội báo khác nhau ({Name(repA.TeamId)} {repA.ReportedScoreA}-{repA.ReportedScoreB}, {Name(repB.TeamId)} {repB.ReportedScoreA}-{repB.ReportedScoreB}) " +
-                  $"và đều lệch kết quả trọng tài ghi trong trận ({la}-{lb})";
+            var detail = await LiveConflictDetailAsync(match, reports, live);
             await OpenConflictDisputeAsync(match, reports,
                 $"Trận #{match.MatchId}: {detail}. Trận đã bị khóa, mở hồ sơ tranh chấp để phân xử.",
                 $"Trận #{match.MatchId}: kết quả lệch — {detail}. Trận chuyển sang tranh chấp; trọng tài sẽ xem bằng chứng và ra phán quyết, kết quả sẽ được thông báo cho cả hai đội.");
             return null;
         }
-        else
+
+        await OpenConflictDisputeAsync(match, reports,
+            $"Trận #{match.MatchId}: hai đội trưởng báo tỉ số khác nhau. Trận đã bị khóa, mở hồ sơ tranh chấp để phân xử.",
+            $"Trận #{match.MatchId}: báo cáo tỉ số của hai đội không khớp nên trận chuyển sang tranh chấp. Trọng tài sẽ xem bằng chứng và ra phán quyết; kết quả sẽ được thông báo cho cả hai đội.");
+        return null;
+    }
+
+    // UC-28 bước chính: hai báo cáo mù khớp nhau → trận Đã xác nhận, ghi nhật ký, trả đội thắng để đẩy sang trận sau.
+    private async Task<int?> VerifyAgreedReportsAsync(Match match, MatchReport repA, MatchReport repB, List<MatchReport> reports)
+    {
+        match.ScoreA = repA.ReportedScoreA;
+        match.ScoreB = repA.ReportedScoreB;
+        match.WinnerTeamId = repA.ReportedScoreA > repA.ReportedScoreB ? match.TeamAid : match.TeamBid;
+        match.Status = "VERIFIED";
+        match.ResultSource = "AUTO_MATCHED";
+        match.VerifiedAt = DateTime.UtcNow;
+        _uow.Repository<Match>().Update(match);
+
+        foreach (var r in reports) { r.Status = "MATCHED"; _uow.Repository<MatchReport>().Update(r); }
+
+        await _uow.Repository<AuditLog>().AddAsync(new AuditLog
         {
-            await OpenConflictDisputeAsync(match, reports,
-                $"Trận #{match.MatchId}: hai đội trưởng báo tỉ số khác nhau. Trận đã bị khóa, mở hồ sơ tranh chấp để phân xử.",
-                $"Trận #{match.MatchId}: báo cáo tỉ số của hai đội không khớp nên trận chuyển sang tranh chấp. Trọng tài sẽ xem bằng chứng và ra phán quyết; kết quả sẽ được thông báo cho cả hai đội.");
-            return null;
+            ActorAccountId = null,
+            TournamentId = match.TournamentId,
+            ActionType = "AUTO_VERIFY",
+            ObjectType = "MATCH",
+            ObjectId = match.MatchId,
+            AfterValue = $"ScoreA={match.ScoreA};ScoreB={match.ScoreB};WinnerTeamId={match.WinnerTeamId}",
+            Reason = "Hai báo cáo mù khớp nhau."
+        });
+
+        // Hai báo cáo cùng danh sách ván → ghi kết quả từng ván của trận (MatchGame) để xem lại.
+        var gA = PerGameResult.ParseStored(repA.PerGameScores);
+        var gB = PerGameResult.ParseStored(repB.PerGameScores);
+        if (gA is not null && gB is not null && gA.SequenceEqual(gB)) await SaveGameWinnersAsync(match, gA, null);
+
+        await _uow.SaveChangesAsync();
+        return match.WinnerTeamId;
+    }
+
+    // Câu giải thích hai báo cáo lệch nhau khi trọng tài đã ghi tỉ số từng ván: TH5 một đội khớp trọng tài, TH4 cả hai đều lệch.
+    private async Task<string> LiveConflictDetailAsync(Match match, List<MatchReport> reports, List<char> live)
+    {
+        var (la, lb) = PerGameResult.Count(live);
+        var names = await _uow.Repository<Team>().Query().AsNoTracking()
+            .Where(t => t.TeamId == match.TeamAid || t.TeamId == match.TeamBid)
+            .ToDictionaryAsync(t => t.TeamId, t => t.Name);
+        string Name(int teamId) => names.TryGetValue(teamId, out var n) ? n : "Một đội";
+        string Claim(MatchReport r) => $"{r.ReportedScoreA}-{r.ReportedScoreB}";
+
+        var okRep = reports.FirstOrDefault(r => SameAsLive(r, live));
+        if (okRep is not null)
+        {
+            var wrong = reports.First(r => r != okRep);
+            return $"báo cáo của {Name(okRep.TeamId)} ({Claim(okRep)}) khớp kết quả trọng tài ghi trong trận ({la}-{lb}), " +
+                   $"còn báo cáo của {Name(wrong.TeamId)} ({Claim(wrong)}) bị lệch";
         }
+        return $"hai đội báo khác nhau ({Name(reports[0].TeamId)} {Claim(reports[0])}, {Name(reports[1].TeamId)} {Claim(reports[1])}) " +
+               $"và đều lệch kết quả trọng tài ghi trong trận ({la}-{lb})";
     }
 
     // Báo cáo (đã khớp giữa hai đội) có giống kết quả từng ván trọng tài ghi không: cùng tỉ số chung cuộc, và nếu báo cáo
@@ -909,6 +932,12 @@ public class ResultService : IResultService
             .Include(d => d.FlaggedByAccount).Include(d => d.ResolvedByAccount)
             .Where(d => d.MatchId == matchId).ToListAsync();
 
+        var disputeIds = disputes.Select(d => d.DisputeId).ToList();
+        var appealDecisions = disputeIds.Count == 0 ? new Dictionary<int, DateTime?>() : (await _uow.Repository<AuditLog>().Query()
+                .Where(a => a.ActionType == "APPEAL_DECISION" && a.ObjectType == "DISPUTE" && a.ObjectId != null && disputeIds.Contains(a.ObjectId.Value))
+                .Select(a => new { Id = a.ObjectId!.Value, a.CreatedAt }).ToListAsync())
+            .GroupBy(a => a.Id).ToDictionary(g => g.Key, g => (DateTime?)g.Max(a => a.CreatedAt));
+
         foreach (var d in disputes)
         {
             if (d.OpenReason == "FLAGGED")
@@ -927,29 +956,42 @@ public class ResultService : IResultService
                 dto.Events.Add(new AuditTrailEventDto { At = d.OpenedAt, Kind = "DISPUTED", Title = "Hai báo cáo lệch nhau — mở tranh chấp" });
             }
 
-            if (d.Status == "RESOLVED" || d.Status == "CLOSED")
+            // Phán quyết vẫn hiện khi đang bị khiếu nại (tranh chấp quay về UNDER_REVIEW) để hai đội thấy cái đang bị xem lại.
+            if (d.ResolvedAt.HasValue)
             {
-                if (d.ResolvedAt.HasValue)
+                dto.Events.Add(new AuditTrailEventDto
                 {
-                    dto.Events.Add(new AuditTrailEventDto
-                    {
-                        At = d.ResolvedAt.Value,
-                        Kind = "FORCE_UPDATE",
-                        Title = $"Phán quyết VAR: {d.FinalScoreA}-{d.FinalScoreB}",
-                        Detail = d.RulingReason,
-                        ActorName = d.ResolvedByAccount?.FullName
-                    });
-                }
-                if (d.AppealStatus is "ACCEPTED" or "REJECTED")
+                    At = d.ResolvedAt.Value,
+                    Kind = "FORCE_UPDATE",
+                    Title = $"Phán quyết VAR: {d.FinalScoreA}-{d.FinalScoreB}",
+                    Detail = d.RulingReason,
+                    ActorName = d.ResolvedByAccount?.FullName
+                });
+            }
+            if (d.AppealStatus == "PENDING")
+            {
+                // Bảng Dispute không lưu giờ khiếu nại: xếp ngay sau phán quyết, giao diện không in giờ cho mục này.
+                dto.Events.Add(new AuditTrailEventDto
                 {
-                    dto.Events.Add(new AuditTrailEventDto
-                    {
-                        At = d.ResolvedAt ?? d.OpenedAt,
-                        Kind = "APPEAL",
-                        Title = d.AppealStatus == "ACCEPTED" ? "Khiếu nại được chấp nhận" : "Khiếu nại bị bác",
-                        Detail = d.AppealOutcomeNote
-                    });
-                }
+                    At = d.ResolvedAt ?? d.OpenedAt,
+                    Kind = "APPEAL_PENDING",
+                    Title = "Đang chờ xem xét khiếu nại",
+                    Detail = d.AppealReason
+                });
+            }
+            else if (d.AppealStatus is "ACCEPTED" or "REJECTED")
+            {
+                // Giờ kết luận lấy từ nhật ký APPEAL_DECISION (DecideAppealAsync ghi); dữ liệu cũ thiếu thì dùng giờ phán quyết.
+                // Nhật ký chỉ lưu tới giây nên không cho đứng trước phán quyết (chấp nhận khiếu nại thì hai việc cùng một giây).
+                appealDecisions.TryGetValue(d.DisputeId, out var decidedAt);
+                var ruledAt = d.ResolvedAt ?? d.OpenedAt;
+                dto.Events.Add(new AuditTrailEventDto
+                {
+                    At = decidedAt is DateTime t && t > ruledAt ? t : ruledAt,
+                    Kind = "APPEAL",
+                    Title = d.AppealStatus == "ACCEPTED" ? "Khiếu nại được chấp nhận" : "Khiếu nại bị bác",
+                    Detail = d.AppealOutcomeNote
+                });
             }
         }
 
@@ -1123,7 +1165,7 @@ public class ResultService : IResultService
             AppealReason = dispute.AppealReason,
             AppealStatus = dispute.AppealStatus,
             AppealOutcomeNote = dispute.AppealOutcomeNote,
-            CanRule = dispute.Status == "UNDER_REVIEW",
+            CanRule = dispute.Status == "UNDER_REVIEW" && dispute.AppealStatus != "PENDING",   // khiếu nại đang chờ thì kết luận ở form khiếu nại
             BestOf = match.BestOf,
             Games = await CompareGamesAsync(match, reports)
         };
@@ -1158,13 +1200,22 @@ public class ResultService : IResultService
 
     // ===== RES-07 (UC-32) =====
 
-    public async Task<Result> ForceUpdateAsync(int disputeId, int adjudicatorAccountId, ForceUpdateRequest request)
+    internal const string AppealPendingMessage = "Phán quyết đang bị khiếu nại: hãy kết luận ở phần \"Khiếu nại đang chờ xử lý\".";
+
+    public Task<Result> ForceUpdateAsync(int disputeId, int adjudicatorAccountId, ForceUpdateRequest request)
+        => ForceUpdateCoreAsync(disputeId, adjudicatorAccountId, request, viaAppeal: false);
+
+    // viaAppeal = true khi DecideAppealAsync chấp nhận khiếu nại và ghi tỉ số mới. Gọi thẳng (form "Ra phán quyết") thì
+    // không được phán lại khi khiếu nại còn chờ: nếu không, tranh chấp thành RESOLVED mà khiếu nại vẫn PENDING và không
+    // chấp nhận được nữa (ForceUpdate chỉ nhận UNDER_REVIEW).
+    private async Task<Result> ForceUpdateCoreAsync(int disputeId, int adjudicatorAccountId, ForceUpdateRequest request, bool viaAppeal)
     {
         var dispute = await _uow.Repository<Dispute>().Query()
             .Include(d => d.Match)
             .FirstOrDefaultAsync(d => d.DisputeId == disputeId);
         if (dispute is null) return Result.Failure("Không tìm thấy tranh chấp.");
         if (dispute.Status != "UNDER_REVIEW") return Result.Failure("Tranh chấp không ở trạng thái đang xem xét.");
+        if (!viaAppeal && dispute.AppealStatus == "PENDING") return Result.Failure(AppealPendingMessage, StatusCodes.Status409Conflict);
         if (await IsAdjudicatorAsync(disputeId, adjudicatorAccountId) != true)
             return Result.Failure("Chỉ Trọng tài được gán hoặc Ban tổ chức của giải được phán quyết.");
 
@@ -1232,6 +1283,8 @@ public class ResultService : IResultService
                 return Result.FieldFailure(nameof(request.GameWinners), bad);
             (request.ScoreA, request.ScoreB) = PerGameResult.Count(ruledGames);
         }
+        if (!request.IsVoid && request.ScoreA == request.ScoreB)
+            return Result.FieldFailure(nameof(request.ScoreA), TieMessage);
 
         dispute.Status = "RESOLVED";
         dispute.FinalScoreA = request.ScoreA;
@@ -1310,8 +1363,13 @@ public class ResultService : IResultService
             return Result.Failure(MissedReportMessage, StatusCodes.Status409Conflict);
 
         // E2/MSG-RES-005 — cũng được CK_Dispute_AppealN (0–1) chặn ở tầng DB (BR-RES-05).
-        if (dispute.AppealCount >= 1)
-            return Result.Failure("Phán quyết này đã được khiếu nại một lần.");
+        const string appealedOnce = "Phán quyết này đã được khiếu nại một lần.";
+        if (dispute.AppealCount >= 1) return Result.Failure(appealedOnce);
+
+        // Hai đội trưởng bấm khiếu nại cùng lúc: khóa dòng tranh chấp rồi kiểm lại ngay trong DB, bên tới sau thấy đã khiếu nại.
+        await using var tx = await _uow.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted);
+        if (!await LockDisputeIfAsync(disputeId, d => d.Status == "RESOLVED" && d.AppealCount == 0))
+            return Result.Failure(appealedOnce);
 
         dispute.AppealCount = 1;
         dispute.AppealReason = request.Reason;
@@ -1323,6 +1381,7 @@ public class ResultService : IResultService
         await NotifyAdjudicatorAsync(dispute.Match, "Có đội khiếu nại phán quyết",
             $"Trận #{dispute.MatchId}: {teamName} khiếu nại phán quyết. Lý do: {request.Reason}", dispute.DisputeId);
         await _uow.SaveChangesAsync();
+        await tx.CommitAsync();
 
         return Result.Success("Đã gửi khiếu nại. Trọng tài/Ban tổ chức sẽ xem xét lại.");
     }
@@ -1333,7 +1392,8 @@ public class ResultService : IResultService
             .Include(d => d.Match)
             .FirstOrDefaultAsync(d => d.DisputeId == disputeId);
         if (dispute is null) return Result.Failure("Không tìm thấy phán quyết.");
-        if (dispute.AppealStatus != "PENDING") return Result.Failure("Không có khiếu nại nào đang chờ xử lý.");
+        const string noPendingAppeal = "Không có khiếu nại nào đang chờ xử lý.";
+        if (dispute.AppealStatus != "PENDING") return Result.Failure(noPendingAppeal);
         if (await IsAdjudicatorAsync(disputeId, adjudicatorAccountId) != true)
             return Result.Failure("Chỉ Trọng tài được gán hoặc Ban tổ chức của giải được kết luận khiếu nại.");
 
@@ -1345,13 +1405,23 @@ public class ResultService : IResultService
         {
             if (request.NewScoreA is null || request.NewScoreB is null)
                 return Result.FieldFailure(nameof(request.NewScoreA), "Chấp nhận khiếu nại thì phải nhập tỉ số mới.");
+            if (request.NewScoreA == request.NewScoreB)
+                return Result.FieldFailure(nameof(request.NewScoreA), TieMessage);
+        }
 
+        // Trọng tài và Ban tổ chức cùng kết luận (hoặc bấm hai lần): chỉ lần đầu được ghi, lần sau thấy khiếu nại đã đóng.
+        await using var tx = await _uow.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted);
+        if (!await LockDisputeIfAsync(disputeId, d => d.AppealStatus == "PENDING"))
+            return Result.Failure(noPendingAppeal);
+
+        if (request.Upheld)
+        {
             // Gọi ForceUpdateAsync TRƯỚC khi đổi dispute.Status: hàm đó chỉ chấp nhận tranh chấp
             // đang ở UNDER_REVIEW (chính trạng thái hiện tại), và tự set Status=RESOLVED khi xong.
             // Nếu đổi sang CLOSED trước rồi mới gọi, ForceUpdateAsync luôn thất bại — tỉ số mới
             // không bao giờ được áp dụng dù khiếu nại đã lưu là ACCEPTED (không gọi lại được nữa
             // vì AppealStatus khi đó không còn PENDING).
-            var forceUpdate = await ForceUpdateAsync(disputeId, adjudicatorAccountId, new ForceUpdateRequest
+            var forceUpdate = await ForceUpdateCoreAsync(disputeId, adjudicatorAccountId, viaAppeal: true, request: new ForceUpdateRequest
             {
                 ScoreA = request.NewScoreA.Value,
                 ScoreB = request.NewScoreB.Value,
@@ -1389,11 +1459,19 @@ public class ResultService : IResultService
             Reason = request.OutcomeNote
         });
         await _uow.SaveChangesAsync();
+        await tx.CommitAsync();
 
         return Result.Success(request.Upheld ? "Đã chấp nhận khiếu nại, cập nhật tỉ số mới." : "Đã bác khiếu nại.");
     }
 
     // ===== Dùng chung =====
+
+    // Khóa dòng tranh chấp tới cuối giao dịch nếu nó vẫn thỏa điều kiện (cùng cách MatchStatusGuard): câu UPDATE giữ nguyên
+    // giá trị nhưng bắt bên tới sau phải chờ bên trước commit rồi mới kiểm, nên hai yêu cầu cùng lúc không cùng lọt.
+    private async Task<bool> LockDisputeIfAsync(int disputeId, System.Linq.Expressions.Expression<Func<Dispute, bool>> stillValid)
+        => await _uow.Repository<Dispute>().Query()
+            .Where(d => d.DisputeId == disputeId).Where(stillValid)
+            .ExecuteUpdateAsync(s => s.SetProperty(d => d.AppealCount, d => d.AppealCount)) > 0;
 
     public async Task<bool> IsMatchCaptainAsync(int matchId, int accountId)
     {

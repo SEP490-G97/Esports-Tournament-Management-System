@@ -218,6 +218,38 @@ public class BracketServiceTests : IDisposable
         Assert.Equal(3, Matches().Count);
     }
 
+    // Sinh lại khi trận cũ đã có ván / báo cáo / tin nhắn: các dòng đó trỏ tới Match nên phải xóa trước, không lỗi khóa ngoại.
+    [Fact]
+    public async Task Generate_TwiceWithMatchData_OldRowsDeleted()
+    {
+        Approve(4);
+        SetTour(t => t.MaxTeams = 4);
+        await Generate();
+        var m = Matches().First(x => x.TeamAid != null && x.TeamBid != null);
+        _t.Db.MatchGames.Add(new MatchGame { MatchId = m.MatchId, GameNo = 1 });
+        _t.Db.MatchReports.Add(new MatchReport { MatchId = m.MatchId, TeamId = m.TeamAid!.Value, ReportedByAccountId = _organizer.AccountId, ReportedScoreA = 1, ReportedScoreB = 0, Status = "SUBMITTED", SubmittedAt = DateTime.UtcNow });
+        _t.Db.MatchChatMessages.Add(new MatchChatMessage { MatchId = m.MatchId, SenderAccountId = _organizer.AccountId, SenderRole = "ORGANIZER", Body = "Chào hai đội", SentAt = DateTime.UtcNow });
+        _t.Db.SaveChanges();
+
+        var r = await Generate();
+
+        Assert.True(r.IsSuccess);
+        Assert.Equal(3, Matches().Count);
+        Assert.False(await _t.Db.MatchGames.AnyAsync(x => x.MatchId == m.MatchId));
+        Assert.False(await _t.Db.MatchReports.AnyAsync(x => x.MatchId == m.MatchId));
+        Assert.False(await _t.Db.MatchChatMessages.AnyAsync(x => x.MatchId == m.MatchId));
+    }
+
+    // Tên bảng là một chữ cái A–Z nên tối đa 26 bảng.
+    [Fact]
+    public async Task Generate_MoreThan26Groups_Rejected()
+    {
+        Approve(30);
+        SetTour(t => { t.Format = "ROUND_ROBIN"; t.MaxTeams = 54; t.GroupCount = 27; });
+        await AssertRejected(() => Generate(),
+            "Tối đa 26 bảng (đặt tên A–Z), giải đang đặt 27 bảng. Hãy giảm số bảng ở trang Sửa thông tin giải.");
+    }
+
     [Fact]
     public async Task Generate_ExactlyMoreThanHalfApproved_Succeeds()
     {

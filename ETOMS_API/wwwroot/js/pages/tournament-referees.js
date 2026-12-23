@@ -1,53 +1,63 @@
+// Trang Gán trọng tài (luồng chính 4, TOUR-13): BTC chọn một trọng tài rồi gán cho từng trận hoặc cả vòng.
+// Bố cục: [lý do chưa gán được] [khung chọn trọng tài + gán cả vòng] [danh sách trận có tìm kiếm, phân trang].
+// Khung chọn chỉ dựng MỘT lần: gán xong hay tự cập nhật thì chỉ vẽ lại danh sách trận, người đang chọn vẫn giữ
+// (trước 23/12 mỗi lần gán đều vẽ lại cả trang — mất người đang chọn, về trang 1 — gán 10 trận phải chọn lại 10 lần).
 (function () {
     var tournamentId = null;
-    var selected = null; // Trọng tài đang chọn: { accountId, fullName }
+    var selected = null;     // trọng tài đang chọn: { accountId, fullName, email }
     var searchTimer = null;
+    var pagerState = {};     // trang số + từ khóa của danh sách trận, giữ qua các lần vẽ lại
 
     function base() { return '/api/tournaments/' + tournamentId; }
+    function el(id) { return document.getElementById(id); }
+    function flash() { return el('flash'); }
 
     function showEmpty(title, message) {
-        document.getElementById('referee-root').innerHTML =
-            '<div class="card-etoms"><div class="empty"><h3>' + Ui.escapeHtml(title) + '</h3>' +
+        el('referee-root').innerHTML = '<div class="card-etoms"><div class="empty"><h3>' + Ui.escapeHtml(title) + '</h3>' +
             '<p>' + Ui.escapeHtml(message) + '</p></div></div>';
     }
 
-    // Server trả giờ UTC không kèm múi giờ.
-    function formatTime(value) {
-        if (!value) return 'Chưa xếp lịch';
-        var date = new Date(/Z$/.test(value) ? value : value + 'Z');
-        return date.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' });
+    // ===== Vẽ =====
+
+    function layoutHtml() {
+        return '<div id="ref-blocked"></div><div id="ref-picker"></div><div id="ref-matches"></div>' +
+            '<div class="btn-row mt-4"><a class="btn btn-ghost" href="/tournament/dashboard.html?id=' + tournamentId + '">Bảng điều hành</a></div>';
     }
 
-    function pickerHtml(board) {
-        var rounds = board.rounds.map(function (r) {
-            return '<option value="' + r.stageNo + ':' + r.roundNo + '">' + Ui.escapeHtml(r.label) + '</option>';
-        }).join('');
-
+    function pickerHtml() {
         return '<div class="card-etoms mb-3"><div class="body">' +
             '<div class="field"><label for="referee-search">Chọn trọng tài</label>' +
             '<input id="referee-search" maxlength="100" class="input" autocomplete="off" placeholder="Nhập tên hoặc email, ít nhất 2 ký tự" />' +
             '<div class="hint" id="selected-referee">Chưa chọn trọng tài.</div>' +
             '<div id="candidate-list" style="margin-top:10px"></div></div>' +
-            (rounds
-                ? '<div class="field mb-0"><label for="round-select">Gán cả vòng</label>' +
-                  '<div class="d-flex flex-wrap gap-2"><select id="round-select" class="select filter-select">' + rounds + '</select>' +
-                  '<button type="button" class="btn btn-ghost" id="assign-round">Gán cho cả vòng</button></div></div>'
-                : '') +
+            '<div class="field mb-0" id="round-field"><label for="round-select">Gán cả vòng</label>' +
+            '<div class="d-flex flex-wrap gap-2"><select id="round-select" class="select filter-select"></select>' +
+            '<button type="button" class="btn btn-ghost" id="assign-round">Gán cho cả vòng</button></div></div>' +
             '</div></div>';
     }
 
+    // Danh sách vòng có thể đổi (vd sinh thêm vòng knockout) — giữ vòng đang chọn nếu vẫn còn.
+    function renderRounds(rounds) {
+        var select = el('round-select');
+        var current = select.value;
+        select.innerHTML = rounds.map(function (r) {
+            return '<option value="' + r.stageNo + ':' + r.roundNo + '">' + Ui.escapeHtml(r.label) + '</option>';
+        }).join('');
+        if (rounds.some(function (r) { return r.stageNo + ':' + r.roundNo === current; })) select.value = current;
+        // Không tính là "đang chọn dở" (layout.js chờ người dùng điền xong mới tự vẽ lại).
+        Array.prototype.forEach.call(select.options, function (o) { o.defaultSelected = o.selected; });
+        el('round-field').hidden = rounds.length === 0;
+    }
+
     function matchRow(m) {
-        var referee = m.refereeName
-            ? 'Trọng tài: ' + m.refereeName
-            : 'Chưa có trọng tài, Ban tổ chức phân xử';
+        var referee = m.refereeName ? 'Trọng tài: ' + m.refereeName : 'Chưa có trọng tài, Ban tổ chức phân xử';
         var actions = m.canAssign
             ? '<button type="button" class="btn btn-primary" data-assign="' + m.matchId + '">Gán</button>' +
               (m.refereeAccountId ? '<button type="button" class="btn btn-ghost" data-clear="' + m.matchId + '">Bỏ</button>' : '')
             : '';
-
         return '<div class="member-card" style="justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:10px">' +
             '<div class="grow"><div class="nm">' + Ui.escapeHtml(m.teamAName + ' vs ' + m.teamBName) + '</div>' +
-            '<div class="rl">' + Ui.escapeHtml(m.roundLabel + ' · ' + formatTime(m.scheduledAt)) + '</div>' +
+            '<div class="rl">' + Ui.escapeHtml(m.roundLabel + ' · ' + (m.scheduledAt ? Ui.fmtDateTime(m.scheduledAt) : 'Chưa xếp lịch')) + '</div>' +
             '<div class="rl">' + Ui.escapeHtml(referee) + '</div></div>' +
             '<span class="badge ' + Ui.escapeHtml(m.statusClass) + '">' + Ui.escapeHtml(m.statusLabel) + '</span>' +
             '<div class="d-flex gap-2">' + actions +
@@ -56,40 +66,39 @@
     }
 
     function render(board) {
-        document.getElementById('page-title').textContent = 'Gán trọng tài ' + board.tournamentName;
+        el('page-title').textContent = 'Gán trọng tài ' + board.tournamentName;
+        if (!el('ref-matches')) el('referee-root').innerHTML = layoutHtml();
 
-        var blocked = board.blockedReason
-            ? '<div class="pending-banner">' + Ui.escapeHtml(board.blockedReason) + '</div>'
-            : '';
-        var list = board.matches.length
-            ? '<div data-ref-matches></div>'
-            : '<div class="card-etoms"><div class="empty"><h3>Giải chưa có trận đấu</h3><p>Trận đấu được tạo khi sinh nhánh đấu.</p></div></div>';
+        el('ref-blocked').innerHTML = board.blockedReason ? '<div class="pending-banner">' + Ui.escapeHtml(board.blockedReason) + '</div>' : '';
 
-        var root = document.getElementById('referee-root');
-        root.innerHTML =
-            blocked + (board.canAssign ? pickerHtml(board) : '') + list +
-            '<div class="btn-row mt-4">' +
-            '<a class="btn btn-ghost" href="/tournament/dashboard.html?id=' + tournamentId + '">Bảng điều hành</a></div>';
+        var picker = el('ref-picker');
+        if (board.canAssign && !el('referee-search')) { picker.innerHTML = pickerHtml(); wirePicker(); }
+        if (!board.canAssign) { picker.innerHTML = ''; selected = null; }
+        if (board.canAssign) renderRounds(board.rounds);
 
-        selected = null;
-        if (board.canAssign) wirePicker();
-        // Giải nhiều trận: tìm theo đội/vòng/trọng tài + phân trang 10 trận (góp ý 27/11); nút Gán/Bỏ gắn lại cho trang vừa vẽ.
-        if (board.matches.length) Ui.listPager(root.querySelector('[data-ref-matches]'), {
-            items: board.matches, pageSize: 10, listClass: 'ref-match-list', render: matchRow,
+        var list = el('ref-matches');
+        if (!board.matches.length) {
+            list.innerHTML = '<div class="card-etoms"><div class="empty"><h3>Giải chưa có trận đấu</h3><p>Trận đấu được tạo khi sinh nhánh đấu.</p></div></div>';
+            return;
+        }
+        // Giải nhiều trận: tìm theo đội/vòng/trọng tài + phân trang 10 trận (góp ý 27/11).
+        Ui.listPager(list, {
+            items: board.matches, pageSize: 10, listClass: 'ref-match-list', render: matchRow, state: pagerState,
             placeholder: 'Tìm trận theo đội, vòng, trọng tài...',
-            text: function (m) { return m.teamAName + ' ' + m.teamBName + ' ' + m.roundLabel + ' ' + (m.refereeName || 'chưa có trọng tài') + ' ' + m.statusLabel; },
-            after: wireMatchButtons
+            text: function (m) { return m.teamAName + ' ' + m.teamBName + ' ' + m.roundLabel + ' ' + (m.refereeName || 'chưa có trọng tài') + ' ' + m.statusLabel; }
         });
     }
 
+    // ===== Chọn trọng tài =====
+
     function selectReferee(candidate) {
         selected = candidate;
-        document.getElementById('selected-referee').textContent = 'Đang chọn: ' + candidate.fullName + ' (' + candidate.email + ')';
-        document.getElementById('candidate-list').innerHTML = '';
+        el('selected-referee').textContent = 'Đang chọn: ' + candidate.fullName + ' (' + candidate.email + ')';
+        el('candidate-list').innerHTML = '';
     }
 
     function renderCandidates(candidates, q) {
-        var box = document.getElementById('candidate-list');
+        var box = el('candidate-list');
         if (!candidates.length) {
             box.innerHTML = q
                 ? '<div class="hint">Không tìm thấy trọng tài phù hợp.</div>'
@@ -113,79 +122,74 @@
         try {
             renderCandidates(await Api.get(base() + '/referee-candidates?q=' + encodeURIComponent(q || '')), q);
         } catch (err) {
-            Ui.showAlert(document.getElementById('flash'), 'danger', err.message);
+            Ui.showAlert(flash(), 'danger', err.message);
         }
     }
 
     function wirePicker() {
-        var input = document.getElementById('referee-search');
+        var input = el('referee-search');
         input.addEventListener('input', function () {
             clearTimeout(searchTimer);
             var q = input.value.trim();
             searchTimer = setTimeout(function () { loadCandidates(q); }, 250);
         });
+        el('assign-round').addEventListener('click', assignRound);
         loadCandidates('');
-
-        var roundBtn = document.getElementById('assign-round');
-        if (roundBtn) roundBtn.addEventListener('click', assignRound);
     }
 
     function requireSelected() {
         if (selected) return true;
-        Ui.showAlert(document.getElementById('flash'), 'danger', 'Vui lòng chọn trọng tài trước.');
+        Ui.showAlert(flash(), 'danger', 'Vui lòng chọn trọng tài trước.');
         return false;
     }
 
+    // ===== Gán / bỏ =====
+
+    // Gọi API ghi, tải lại bảng; trả kết quả (lỗi thì báo và trả null).
     async function run(action) {
-        var flash = document.getElementById('flash');
-        Ui.clearAlert(flash);
+        Ui.clearAlert(flash());
         try {
             var res = await action();
             await load();
             return res;
         } catch (err) {
-            Ui.showAlert(flash, 'danger', err.message);
+            Ui.showAlert(flash(), 'danger', err.message);
             return null;
         }
     }
 
     async function assignRound() {
         if (!requireSelected()) return;
-        var parts = document.getElementById('round-select').value.split(':');
+        var parts = el('round-select').value.split(':');
         var res = await run(function () {
             return Api.post(base() + '/referee-board/round', {
-                stageNo: parseInt(parts[0], 10),
-                roundNo: parseInt(parts[1], 10),
-                refereeAccountId: selected.accountId
+                stageNo: parseInt(parts[0], 10), roundNo: parseInt(parts[1], 10), refereeAccountId: selected.accountId
             });
         });
         if (!res) return;
         var skipped = res.data.skippedMatches;
-        Ui.showAlert(document.getElementById('flash'), skipped.length ? 'danger' : 'success', res.message + (skipped.length ? ' ' + skipped.join(' ') : ''));
+        Ui.showAlert(flash(), skipped.length ? 'danger' : 'success', res.message + (skipped.length ? ' ' + skipped.join(' ') : ''));
     }
 
-    function wireMatchButtons(scope) {
-        scope = scope || document;
-        scope.querySelectorAll('[data-assign]').forEach(function (btn) {
-            btn.addEventListener('click', async function () {
-                if (!requireSelected()) return;
-                var refereeId = selected.accountId;
-                var res = await run(function () {
-                    return Api.put(base() + '/matches/' + btn.dataset.assign + '/referee', { refereeAccountId: refereeId });
-                });
-                if (res) Ui.showAlert(document.getElementById('flash'), 'success', res.message);
-            });
-        });
+    async function assignMatch(matchId) {
+        if (!requireSelected()) return;
+        var refereeId = selected.accountId;
+        var res = await run(function () { return Api.put(base() + '/matches/' + matchId + '/referee', { refereeAccountId: refereeId }); });
+        if (res) Ui.showAlert(flash(), 'success', res.message);
+    }
 
-        scope.querySelectorAll('[data-clear]').forEach(function (btn) {
-            btn.addEventListener('click', async function () {
-                if (!await window.etomsConfirm('Bỏ trọng tài của trận này? Quyền phân xử sẽ thuộc Ban tổ chức.')) return;
-                var res = await run(function () {
-                    return Api.put(base() + '/matches/' + btn.dataset.clear + '/referee', { refereeAccountId: null });
-                });
-                if (res) Ui.showAlert(document.getElementById('flash'), 'success', res.message);
-            });
-        });
+    async function clearMatch(matchId) {
+        if (!await window.etomsConfirm('Bỏ trọng tài của trận này? Quyền phân xử sẽ thuộc Ban tổ chức.')) return;
+        var res = await run(function () { return Api.put(base() + '/matches/' + matchId + '/referee', { refereeAccountId: null }); });
+        if (res) Ui.showAlert(flash(), 'success', res.message);
+    }
+
+    // Nút Gán / Bỏ của mọi trận: một bộ nghe trên khung trang (danh sách vẽ lại bao nhiêu lần cũng không phải gắn lại).
+    function onRootClick(e) {
+        var assign = e.target.closest('[data-assign]');
+        if (assign) { assignMatch(assign.dataset.assign); return; }
+        var clear = e.target.closest('[data-clear]');
+        if (clear) clearMatch(clear.dataset.clear);
     }
 
     async function load() {
@@ -207,6 +211,10 @@
             showEmpty('Không xác định được giải đấu', 'Đường dẫn thiếu mã giải.');
             return;
         }
+        el('referee-root').addEventListener('click', onRootClick);
         await load();
+        // Thời gian thực: xếp lịch, sinh / khóa nhánh, trận có kết quả… ở nơi khác thì danh sách tự cập nhật
+        // (chủ đề 'tournament:<id>' lấy từ địa chỉ trang). Đang gõ tìm trọng tài / tìm trận thì chờ gõ xong.
+        if (window.EtomsLive) EtomsLive.watch(null, load, { guard: '#referee-root' });
     });
 })();

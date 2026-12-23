@@ -16,11 +16,9 @@ public sealed class WarmConnectionPool : IDisposable
     // Ping trước khi dùng (và có gói giữ kết nối TCP) nên giữ lâu không sợ dùng phải kết nối chết. MySQL tự cắt sau 8 giờ.
     private static readonly TimeSpan MaxIdleAge = TimeSpan.FromMinutes(60);
     private readonly string _connectionString;
-    private readonly ConcurrentQueue<(MySqlConnection Conn, DateTime ReturnedAt, int Gen)> _idle = new();
+    private readonly ConcurrentQueue<(MySqlConnection Conn, DateTime ReturnedAt)> _idle = new();
 
     public WarmConnectionPool(string connectionString) => _connectionString = connectionString;
-    // Chuỗi kết nối hiện hành: đổi sang database dự phòng khi DB chung mất kết nối (DbFailover).
-    private string Cs => DbFailover.Current is { Length: > 0 } c ? c : _connectionString;
 
     // Kết nối nằm chờ lâu hơn mức này thì hỏi thử máy chủ (Ping, 1 lượt) trước khi giao cho request.
     private static readonly TimeSpan PingAfter = TimeSpan.FromSeconds(30);
@@ -39,11 +37,11 @@ public sealed class WarmConnectionPool : IDisposable
             // State == Open chỉ là trạng thái phía máy mình: kết nối có thể đã bị mạng / tường lửa / máy chủ cắt ngầm
             // (máy ngủ, đổi wifi, NAT hết hạn) → câu SQL đầu tiên ném "An existing connection was forcibly closed by the
             // remote host" (lỗi 29/11 ở /api/notifications/unread-count). Chờ lâu thì Ping trước; hỏng thì bỏ, lấy cái khác.
-            if (item.Gen == DbFailover.Generation && item.Conn.State == ConnectionState.Open && age < MaxIdleAge && ((age < PingAfter && item.ReturnedAt.Ticks > Interlocked.Read(ref _lastNetworkFailureTicks)) || SafePing(item.Conn)))
+            if (item.Conn.State == ConnectionState.Open && age < MaxIdleAge && ((age < PingAfter && item.ReturnedAt.Ticks > Interlocked.Read(ref _lastNetworkFailureTicks)) || SafePing(item.Conn)))
                 return item.Conn;
             item.Conn.Dispose(); // quá cũ, đã đóng hoặc không còn sống → bỏ
         }
-        return new MySqlConnection(Cs); // EF tự mở ở câu SQL đầu tiên
+        return new MySqlConnection(_connectionString); // EF tự mở ở câu SQL đầu tiên
     }
 
     private static bool SafePing(MySqlConnection conn)
@@ -54,7 +52,7 @@ public sealed class WarmConnectionPool : IDisposable
     public void Return(MySqlConnection conn)
     {
         if (conn.State == ConnectionState.Open && _idle.Count < MaxIdle)
-            _idle.Enqueue((conn, DateTime.UtcNow, DbFailover.Generation));
+            _idle.Enqueue((conn, DateTime.UtcNow));
         else
             conn.Dispose();
     }
@@ -67,7 +65,7 @@ public sealed class WarmConnectionPool : IDisposable
         {
             await Task.WhenAll(Enumerable.Range(0, count).Select(async _ =>
             {
-                var c = new MySqlConnection(Cs);
+                var c = new MySqlConnection(_connectionString);
                 await c.OpenAsync();
                 lock (opened) opened.Add(c);
             }));

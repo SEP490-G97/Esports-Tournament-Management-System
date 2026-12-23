@@ -99,6 +99,7 @@ document.addEventListener('DOMContentLoaded', async function () {
 
     // TOUR-01, TOUR-03, TOUR-04: Bước 1 - Thông tin & Thể thức
     var step1Form = document.getElementById('step1Form');
+    var step1Saving = false;
     step1Form.addEventListener('submit', async function (e) {
         e.preventDefault();
         Ui.clearFieldErrors(step1Form);
@@ -121,6 +122,16 @@ document.addEventListener('DOMContentLoaded', async function () {
             advancing = readInt('tAdvancingPerGroup', 1, 8);
             if (groupCount === null || (groupCount & (groupCount - 1)) !== 0) return showError('Số bảng đấu phải là lũy thừa của 2: 2, 4, 8 hoặc 16.');
             if (advancing === null) return showError('Số đội đi tiếp mỗi bảng phải là số nguyên từ 1 đến 8.');
+            if (minHybridTeams(groupCount, advancing) > 128)
+                return showError(groupCount + ' bảng × ' + advancing + ' đội đi tiếp = ' + groupCount * advancing + ' đội vào knockout, cần ít nhất ' +
+                    groupCount * advancing * 2 + ' đội tham dự — vượt mức tối đa 128 đội. Hãy giảm số bảng hoặc số đội đi tiếp mỗi bảng.');
+        }
+        // Số đội tối đa ở bước 2 không còn đủ cho cấu hình bảng mới thì nâng lên mức nhỏ nhất hợp lệ (máy chủ làm y như vậy).
+        function syncMaxTeams() {
+            if (selectedFormat !== 'HYBRID') return;
+            var sel = document.getElementById('tMaxTeams');
+            var need = minHybridTeams(groupCount, advancing);
+            if ((parseInt(sel.value, 10) || 0) < need) sel.value = String(need);
         }
 
         var payload = {
@@ -135,10 +146,14 @@ document.addEventListener('DOMContentLoaded', async function () {
             advancingPerGroup: advancing
         };
 
+        // Bấm Lưu hai lần liền (mạng chậm): chỉ gửi một lần, tránh tạo hai giải.
+        if (step1Saving) return;
+        step1Saving = true;
         try {
             // Đã có bản nháp (người dùng quay lại bước 1) -> SỬA bản nháp đó, không tạo thêm giải mới.
             if (currentTournamentId) {
                 await Api.put('/api/TournamentSetup/' + currentTournamentId + '/step1', payload);
+                syncMaxTeams();
                 document.getElementById('lblTournamentId').textContent = name;
                 markSaved(1); switchStep(2);
                 Ui.showAlert(flashBox(), 'success', 'Đã cập nhật thông tin giải. Kiểm tra lại thời gian và số đội.');
@@ -146,6 +161,7 @@ document.addEventListener('DOMContentLoaded', async function () {
             }
             var res = await Api.post('/api/TournamentSetup/step1', payload);
             currentTournamentId = res.tournamentId || res;
+            syncMaxTeams();
             document.getElementById('lblTournamentId').textContent = name;
             await banner.flush();
             markSaved(1); switchStep(2);
@@ -153,6 +169,8 @@ document.addEventListener('DOMContentLoaded', async function () {
         } catch (err) {
             Ui.applyFieldErrors(step1Form, err.fieldErrors);
             showError(err.message);
+        } finally {
+            step1Saving = false;
         }
     });
 
@@ -188,6 +206,16 @@ document.addEventListener('DOMContentLoaded', async function () {
         var maxTeams = readInt('tMaxTeams', 4, 128);
         if (maxTeams === null || (maxTeams & (maxTeams - 1)) !== 0)
             return showError('Số đội tối đa phải là lũy thừa của 2, từ 4 đến 128 (4, 8, 16, 32, 64, 128).');
+        // Bảng đấu + knockout: cùng luật với máy chủ (UpdateStep2TimelineAsync) — báo trước, chỉ rõ cách sửa.
+        if (formatSelect.value === 'HYBRID') {
+            var groups = parseInt(document.getElementById('tGroupCount').value, 10);
+            var adv = parseInt(document.getElementById('tAdvancingPerGroup').value, 10);
+            if (groups && maxTeams < groups * 2)
+                return showError('Với ' + groups + ' bảng, mỗi bảng cần ít nhất 2 đội — số đội tối đa phải từ ' + groups * 2 + ' trở lên.');
+            if (groups && adv && groups * adv > maxTeams / 2)
+                return showError(groups + ' bảng × ' + adv + ' đội đi tiếp = ' + groups * adv + ' đội vào knockout, quá nhiều so với ' + maxTeams +
+                    ' đội tham dự (tối đa một nửa, tức ' + maxTeams / 2 + ' đội). Tăng số đội tối đa, hoặc quay lại bước 1 giảm số bảng / số đội đi tiếp mỗi bảng.');
+        }
 
         try {
             await Api.put('/api/TournamentSetup/' + currentTournamentId + '/step2-timeline', {
@@ -388,6 +416,14 @@ function wireStepTabs() {
         if (!panel) return;
         ['input', 'change'].forEach(function (ev) { panel.addEventListener(ev, function () { dirtySteps[step] = true; }); });
     })(i);
+}
+
+// Vòng bảng rồi loại trực tiếp: số đội tối đa nhỏ nhất hợp lệ (mỗi bảng ≥ 2 đội, vào knockout ≤ một nửa) — cùng luật
+// với máy chủ (TournamentSetupService.MinHybridTeams).
+function minHybridTeams(groups, advance) {
+    var need = Math.max(4, groups * 2, groups * advance * 2), p = 1;
+    while (p < need) p *= 2;
+    return p;
 }
 
 function switchStep(stepNum) {

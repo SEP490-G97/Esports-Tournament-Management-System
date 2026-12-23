@@ -112,10 +112,8 @@ var mysqlConnectionStringBuilder = new MySqlConnectionStringBuilder(connectionSt
 // cắt ngầm vì im lặng lâu (lỗi "An existing connection was forcibly closed by the remote host", 29/11).
 if (mysqlConnectionStringBuilder.Keepalive == 0) mysqlConnectionStringBuilder.Keepalive = 30;
 var mysqlConnectionString = mysqlConnectionStringBuilder.ConnectionString;
-// Mất kết nối tới DB chung (mất mạng, server nhóm tắt) thì tự chuyển sang database dự phòng nếu có cấu hình
-// ConnectionStrings:EtomsFallback (bản sao DB chung trên máy, xem Repositories/DbFailover.cs). Không cấu hình thì như cũ.
-DbFailover.Configure(mysqlConnectionString, cfg.GetConnectionString("EtomsFallback"), cfg,
-    LoggerFactory.Create(b => b.AddConsole()).CreateLogger("DbFailover"));
+// Chỉ dùng đúng một database (không tự chuyển sang bản dự phòng nữa). Database là MySQL trên máy mà chưa bật thì tự bật.
+LocalMySql.EnsureStarted(mysqlConnectionString, cfg, LoggerFactory.Create(b => b.AddConsole()).CreateLogger("LocalMySql"));
 
 // Chỉ Web API (JSON) — không còn Razor View engine. Giao diện là HTML/CSS/JS thuần trong
 // wwwroot/, gọi các Controller này qua fetch().
@@ -227,7 +225,7 @@ builder.Services.AddSingleton<NotificationMailQueue>();
 builder.Services.AddHostedService<NotificationMailWorker>();
 
 // Dò cột RegistrationLineup.GamePositionID (GRL-04) trước khi EF dựng model; xem Repositories/PendingSchema.cs.
-PendingSchema.Detect(DbFailover.Current);
+PendingSchema.Detect(mysqlConnectionString);
 
 builder.Services.AddScoped<IAdminAccountService, AdminAccountService>();
 builder.Services.AddScoped<IOrganizerRequestService, OrganizerRequestService>();   // UC-43 xin làm BTC -> Admin cấp tài khoản BTC riêng
@@ -372,7 +370,7 @@ app.UseWhen(ctx => !ctx.Request.Path.StartsWithSegments("/api") && !ctx.Request.
 // /uploads/... thì lấy từ DB về đĩa trước khi bộ phục vụ tệp tĩnh đọc. Tệp cũ của máy này được đưa lên DB chạy nền.
 {
     var webRoot = app.Environment.WebRootPath ?? Path.Combine(app.Environment.ContentRootPath, "wwwroot");
-    SharedFiles.Configure(DbFailover.Current, webRoot,
+    SharedFiles.Configure(mysqlConnectionString, webRoot,
         Path.Combine(app.Environment.ContentRootPath, "App_Data", "private-uploads"),
         app.Services.GetRequiredService<IHttpContextAccessor>(),
         app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("SharedFiles"));

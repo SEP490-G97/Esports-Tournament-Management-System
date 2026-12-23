@@ -207,7 +207,7 @@
             if (url) fetch(url, { method: 'HEAD' }).then(function (res) {
                 if (!res.ok) return;
                 var s = document.createElement('script');
-                s.src = 'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js';
+                s.src = '/lib/three/GLTFLoader.js';
                 s.onload = function () {
                     new THREE.GLTFLoader().load(url, function (g) {
                         var m = g.scene, bb = new THREE.Box3().setFromObject(m), sz = bb.getSize(new THREE.Vector3());

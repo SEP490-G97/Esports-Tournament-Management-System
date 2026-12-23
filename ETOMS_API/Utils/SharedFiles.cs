@@ -69,7 +69,7 @@ public static class SharedFiles
         {
             var bytes = await File.ReadAllBytesAsync(fullPath, ct);
             if (bytes.Length == 0) return;
-            await using var conn = new MySqlConnection(DbFailover.Current is { Length: > 0 } cur ? cur : _connectionString);
+            await using var conn = new MySqlConnection(_connectionString);
             await conn.OpenAsync(CancellationToken.None);   // không kèm token huỷ: huỷ giữa lúc bắt tay SSL làm MySql.Data ném lỗi trong callback
             var uploader = uploaderAccountId ?? CurrentAccountId();
             if (uploader is null)
@@ -103,7 +103,7 @@ public static class SharedFiles
         if (key is null) return false;
         try
         {
-            await using var conn = new MySqlConnection(DbFailover.Current is { Length: > 0 } cur ? cur : _connectionString);
+            await using var conn = new MySqlConnection(_connectionString);
             await conn.OpenAsync(CancellationToken.None);   // không kèm token huỷ: huỷ giữa lúc bắt tay SSL làm MySql.Data ném lỗi trong callback
             await using var cmd = new MySqlCommand("SELECT Content FROM Attachment WHERE FileUrl = @k AND Content IS NOT NULL ORDER BY AttachmentID DESC LIMIT 1", conn);
             cmd.Parameters.AddWithValue("@k", key);
@@ -128,7 +128,7 @@ public static class SharedFiles
         try
         {
             var have = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            await using (var conn = new MySqlConnection(DbFailover.Current is { Length: > 0 } cur ? cur : _connectionString))
+            await using (var conn = new MySqlConnection(_connectionString))
             {
                 await conn.OpenAsync(CancellationToken.None);   // không kèm token huỷ: huỷ giữa lúc bắt tay SSL làm MySql.Data ném lỗi trong callback
                 await using var cmd = new MySqlCommand("SELECT FileUrl FROM Attachment WHERE Content IS NOT NULL", conn);

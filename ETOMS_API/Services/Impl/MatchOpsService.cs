@@ -125,6 +125,9 @@ public class MatchOpsService : IMatchOpsService
             return Result.Failure("Trận không còn ở trạng thái chờ check-in.");
         if (await _resultService.IsFrozenByUpstreamDisputeAsync(matchId))   // UC-30 A2
             return Result.Failure(ResultService.FrozenMessage, StatusCodes.Status409Conflict);
+        // Như điểm danh của đội trưởng: ô còn trống thì đội vào sau (từ trận trước) sẽ bị coi là đã điểm danh sẵn.
+        if (m.TeamAid is null || m.TeamBid is null)
+            return Result.Failure("Trận chưa đủ hai đội nên chưa điểm danh được.");
 
         var side = request.TeamSide.Trim().ToUpperInvariant();
         if (side != "A" && side != "B")
@@ -564,6 +567,9 @@ public class MatchOpsService : IMatchOpsService
         // Trận bị HỦY KẾT QUẢ sau phán quyết tranh chấp (VAR_RULING) vẫn xử tiếp được — không thì nhánh kẹt (mục 15, 23/11).
         if (m.Status is "VERIFIED" or "WALKOVER" || (m.Status == "CANCELLED" && m.ResultSource != "VAR_RULING"))
             return Result.Failure("Trận đã kết thúc, không thể xử thắng trắng.");
+        // Ô đối thủ còn trống: trận trước chưa xong, xử thắng lúc này sẽ cho đội đi tiếp mà đội thắng trận trước không được đấu.
+        if (m.TeamAid is null || m.TeamBid is null)
+            return Result.Failure("Trận chưa đủ hai đội nên chưa xử thắng trắng được.");
         if (request.WinnerTeamId != m.TeamAid && request.WinnerTeamId != m.TeamBid)
             return Result.FieldFailure(nameof(request.WinnerTeamId), "Đội thắng không thuộc trận này.");
 
@@ -682,6 +688,9 @@ public class MatchOpsService : IMatchOpsService
             return Result.FieldFailure(nameof(request.TeamId), "Đội không thuộc trận này.");
         if (m.Status is "VERIFIED" or "WALKOVER" || (m.Status == "CANCELLED" && m.ResultSource != "VAR_RULING"))
             return Result.Failure("Trận đã kết thúc, không thể tước quyền thi đấu.");
+        // Ô đối thủ còn trống thì trận không có đội thắng để xử — trận sẽ kẹt khi đội từ trận trước vào.
+        if (m.TeamAid is null || m.TeamBid is null)
+            return Result.Failure("Trận chưa đủ hai đội nên chưa tước quyền ở trận này được.");
 
         var winnerTeamId = request.TeamId == m.TeamAid ? m.TeamBid : m.TeamAid;
 
@@ -760,18 +769,26 @@ public class MatchOpsService : IMatchOpsService
             return Result.Failure("Trận đã kết thúc, không thể bỏ cuộc.");
         if (!await _uow.Repository<Tournament>().AnyAsync(t => t.TournamentId == m.TournamentId && t.BracketLockedAt != null))
             return Result.Failure(BracketGate.NotLockedMessage, StatusCodes.Status409Conflict);
+        if (m.TeamAid is null || m.TeamBid is null)
+            return Result.Failure("Trận chưa đủ hai đội nên chưa bỏ cuộc được.");
 
-        var winnerTeamId = request.TeamId == m.TeamAid ? m.TeamBid : m.TeamAid;
-        m.Status = "WALKOVER";
-        m.ResultSource = "WALKOVER";
-        m.WinnerTeamId = winnerTeamId;
-        _uow.Repository<Match>().Update(m);
+        var winnerTeamId = request.TeamId == m.TeamAid ? m.TeamBid!.Value : m.TeamAid!.Value;
+        // Như xử thắng trắng: khóa dòng trận + kiểm trạng thái chưa đổi (tiến trình nền có thể vừa xử vắng mặt / chốt kết quả).
+        await using (var tx = await _uow.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted))
+        {
+            if (!await MatchStatusGuard.LockIfStatusAsync(_uow, m.MatchId, m.Status))
+                return Result.Failure(MatchStatusGuard.ChangedMessage, StatusCodes.Status409Conflict);
+            m.Status = "WALKOVER";
+            m.ResultSource = "WALKOVER";
+            m.WinnerTeamId = winnerTeamId;
+            _uow.Repository<Match>().Update(m);
+            await LogAsync(m.TournamentId, captainAccountId, "WALKOVER", m.MatchId,
+                $"ForfeitByTeamId={request.TeamId}", "Đội trưởng xin bỏ cuộc: " + request.Reason.Trim());
+            await _uow.SaveChangesAsync();
+            await tx.CommitAsync();
+        }
 
-        await LogAsync(m.TournamentId, captainAccountId, "WALKOVER", m.MatchId,
-            $"ForfeitByTeamId={request.TeamId}", "Đội trưởng xin bỏ cuộc: " + request.Reason.Trim());
-        await _uow.SaveChangesAsync();
-
-        if (winnerTeamId.HasValue) await _resultService.AdvanceWinnerAsync(matchId, winnerTeamId.Value);
+        await _resultService.AdvanceWinnerAsync(matchId, winnerTeamId);
         return Result.Success("Đã ghi nhận đội bỏ cuộc.");
     }
 
@@ -844,28 +861,42 @@ public class MatchOpsService : IMatchOpsService
             var winner = m.TeamAcheckedInAt != null ? m.TeamAid!.Value : m.TeamBid!.Value;
             var absent = winner == m.TeamAid ? m.TeamB! : m.TeamA!;
             var present = winner == m.TeamAid ? m.TeamA! : m.TeamB!;
-            m.Status = "WALKOVER";
-            m.ResultSource = "WALKOVER";
-            m.WinnerTeamId = winner;
-            await LogAsync(m.TournamentId, null, "WALKOVER", m.MatchId,
-                $"WinnerTeamId={winner}; NoShowTeamId={absent.TeamId}; Cause=NO_SHOW",
-                $"Tự động: đội {absent.Name} không điểm danh trước giờ thi đấu {m.ScheduledAt!.Value.AddHours(7):HH:mm dd/MM/yyyy}.");
-            foreach (var (account, title, body) in new[]
+
+            // Như xử thắng trắng thủ công: khóa dòng trận và kiểm trận vẫn đang chờ. Trọng tài vừa xử tay / đấu lại
+            // đúng lúc này thì bỏ qua trận đó, không ghi đè.
+            await using (var tx = await _uow.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted))
             {
-                (absent.CaptainAccountId, "Đội bạn bị xử thua vì vắng mặt", $"Đội {absent.Name} không điểm danh trước giờ thi đấu trận #{m.MatchId} nên bị xử thua trắng. Liên hệ Ban tổ chức nếu có sai sót."),
-                (present.CaptainAccountId, "Đội bạn thắng trắng", $"Đối thủ {absent.Name} không điểm danh trước giờ thi đấu trận #{m.MatchId}; đội bạn được xử thắng trắng."),
-                (m.Tournament.OrganizerAccountId, "Trận được xử thắng trắng tự động", $"Trận #{m.MatchId}: {absent.Name} không điểm danh, {present.Name} thắng trắng. Có thể hủy và cho đấu lại kèm lý do nếu cần.")
-            })
-                await _uow.Repository<Notification>().AddAsync(new Notification
-                {
-                    AccountId = account, NotificationType = "MATCH_RESULT", Title = title, Body = body,
-                    LinkUrl = "/match/detail.html?id=" + m.MatchId, Channel = "IN_APP", IsRead = false, SentAt = DateTime.UtcNow
-                });
-            await _uow.SaveChangesAsync();
+                if (!await MatchStatusGuard.LockIfStatusAsync(_uow, m.MatchId, "PENDING", ct)) continue;
+                m.Status = "WALKOVER";
+                m.ResultSource = "WALKOVER";
+                m.WinnerTeamId = winner;
+                await LogAsync(m.TournamentId, null, "WALKOVER", m.MatchId,
+                    $"WinnerTeamId={winner}; NoShowTeamId={absent.TeamId}; Cause=NO_SHOW",
+                    $"Tự động: đội {absent.Name} không điểm danh trước giờ thi đấu {m.ScheduledAt!.Value.AddHours(7):HH:mm dd/MM/yyyy}.");
+                await NotifyNoShowAsync(m, absent, present);
+                await _uow.SaveChangesAsync(ct);
+                await tx.CommitAsync(ct);
+            }
             await _resultService.AdvanceWinnerAsync(m.MatchId, winner);
             done++;
         }
         return done;
+    }
+
+    // Báo ba người khi trận được xử thắng trắng tự động: đội vắng, đội có mặt và Ban tổ chức.
+    private async Task NotifyNoShowAsync(Match m, Team absent, Team present)
+    {
+        foreach (var (account, title, body) in new[]
+        {
+            (absent.CaptainAccountId, "Đội bạn bị xử thua vì vắng mặt", $"Đội {absent.Name} không điểm danh trước giờ thi đấu trận #{m.MatchId} nên bị xử thua trắng. Liên hệ Ban tổ chức nếu có sai sót."),
+            (present.CaptainAccountId, "Đội bạn thắng trắng", $"Đối thủ {absent.Name} không điểm danh trước giờ thi đấu trận #{m.MatchId}; đội bạn được xử thắng trắng."),
+            (m.Tournament.OrganizerAccountId, "Trận được xử thắng trắng tự động", $"Trận #{m.MatchId}: {absent.Name} không điểm danh, {present.Name} thắng trắng. Có thể hủy và cho đấu lại kèm lý do nếu cần.")
+        })
+            await _uow.Repository<Notification>().AddAsync(new Notification
+            {
+                AccountId = account, NotificationType = "MATCH_RESULT", Title = title, Body = body,
+                LinkUrl = "/match/detail.html?id=" + m.MatchId, Channel = "IN_APP", IsRead = false, SentAt = DateTime.UtcNow
+            });
     }
 
     // ===== Helpers =====

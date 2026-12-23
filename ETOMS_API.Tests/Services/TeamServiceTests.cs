@@ -19,6 +19,249 @@ public class TeamServiceTests : IDisposable
 
     private static CreateTeamRequest NewTeam(int gameId, string name = "Hòa Lạc FC", string tag = "HLFC") => new() { Name = name, Tag = tag, GameId = gameId };
 
+    // ===== Bổ sung 22/12: các lỗi tìm được khi bấm thử luồng 2 và các nhánh sai còn thiếu test =====
+
+    [Fact]
+    public async Task CreateTeam_NameOneCharAfterTrim_Rejected()
+    {
+        var game = _t.Game(); var cap = _t.Player("Nguyễn Văn A");
+        var before = _t.Snapshot();
+        var r = await _svc.CreateTeamAsync(NewTeam(game.GameId, "a "), cap.AccountId);   // DTO cho qua: dài 2 ký tự
+        Assert.Equal(before, _t.Snapshot());
+        Assert.Equal("Tên đội phải từ 2 đến 150 ký tự.", r.Message);
+    }
+
+    [Fact]
+    public async Task GenerateInvite_DisbandedTeam_Rejected()
+    {
+        var game = _t.Game(); var cap = _t.Player("Đội trưởng"); var team = _t.Team(game, cap, status: "DISBANDED");
+        var before = _t.Snapshot();
+        var r = await _svc.GenerateInviteAsync(team.TeamId, cap.AccountId, new CreateInviteRequest());
+        Assert.Equal(before, _t.Snapshot());
+        Assert.Equal("Đội đã giải tán, không tạo được mã mời.", r.Message);
+    }
+
+    [Fact]
+    public async Task RevokeInvite_CodeCleared_JoinWithOldCodeFails()
+    {
+        var game = _t.Game(); var cap = _t.Player("Đội trưởng"); var team = _t.Team(game, cap);
+        var code = (await _svc.GenerateInviteAsync(team.TeamId, cap.AccountId, new CreateInviteRequest())).Data!;
+        Assert.Equal("Chỉ đội trưởng được thu hồi mã.", (await _svc.RevokeInviteAsync(team.TeamId, _t.Player("Người lạ").AccountId)).Message);
+
+        Assert.Equal("Đã thu hồi mã mời.", (await _svc.RevokeInviteAsync(team.TeamId, cap.AccountId)).Message);
+        var r = await _svc.JoinByCodeAsync(code, _t.Player("Người muốn vào").AccountId);
+        Assert.Equal("Mã mời không tồn tại hoặc đã bị thu hồi.", r.Message);
+    }
+
+    [Fact]
+    public async Task JoinByCode_AlreadyInThisTeam_Rejected()
+    {
+        var game = _t.Game(); var cap = _t.Player("Đội trưởng"); var b = _t.Player("B");
+        var team = _t.Team(game, cap, starters: [b]);
+        var code = (await _svc.GenerateInviteAsync(team.TeamId, cap.AccountId, new CreateInviteRequest())).Data!;
+        var r = await _svc.JoinByCodeAsync(" " + code.ToLowerInvariant() + " ", b.AccountId);   // gõ chữ thường, thừa dấu cách
+        Assert.Equal("Bạn đã ở trong đội này.", r.Message);
+    }
+
+    [Fact]
+    public async Task JoinByCode_StartersFull_JoinsAsSubstitute()
+    {
+        var game = _t.Game(maxStarters: 2, maxSubs: 1); var cap = _t.Player("Đội trưởng");
+        var team = _t.Team(game, cap, starters: [_t.Player("B")]);
+        var code = (await _svc.GenerateInviteAsync(team.TeamId, cap.AccountId, new CreateInviteRequest())).Data!;
+        var p = _t.Player("Người mới");
+        Assert.True((await _svc.JoinByCodeAsync(code, p.AccountId)).IsSuccess);
+        _t.Forget();
+        Assert.Equal("SUBSTITUTE", (await _t.Db.TeamMembers.SingleAsync(m => m.TeamId == team.TeamId && m.AccountId == p.AccountId)).Slot);
+    }
+
+    [Fact]
+    public async Task RespondInvitation_TeamFull_Rejected()
+    {
+        var game = _t.Game(maxStarters: 2, maxSubs: 0); var cap = _t.Player("Đội trưởng");
+        var team = _t.Team(game, cap, starters: [_t.Player("B")]);
+        var p = _t.Player("Người được mời");
+        var inv = _t.Member(team, p, "STARTER", status: "PENDING", direction: "INVITED");
+        var before = _t.Snapshot();
+        var r = await _svc.RespondInvitationAsync(inv.TeamMemberId, p.AccountId, accept: true);
+        Assert.Equal(before, _t.Snapshot());
+        Assert.Equal("Đội đã đủ quân số theo luật của tựa game.", r.Message);
+    }
+
+    [Fact]
+    public async Task RespondInvitation_AlreadyInOtherTeamOfGame_Rejected()
+    {
+        var game = _t.Game(); var team = _t.Team(game, _t.Player("Đội trưởng"));
+        var p = _t.Player("Người được mời");
+        _t.Team(game, _t.Player("Đội trưởng khác"), starters: [p]);
+        var inv = _t.Member(team, p, "STARTER", status: "PENDING", direction: "INVITED");
+        var before = _t.Snapshot();
+        var r = await _svc.RespondInvitationAsync(inv.TeamMemberId, p.AccountId, accept: true);
+        Assert.Equal(before, _t.Snapshot());
+        Assert.Equal("Bạn đã thuộc một đội khác của tựa game này. Rời đội đó trước khi nhận lời mời.", r.Message);
+    }
+
+    [Fact]
+    public async Task ApproveMember_TeamFull_Rejected()
+    {
+        var game = _t.Game(maxStarters: 2, maxSubs: 0); var cap = _t.Player("Đội trưởng");
+        var team = _t.Team(game, cap, starters: [_t.Player("B")]);
+        var p = _t.Player("Người ứng tuyển");
+        _t.Member(team, p, "STARTER", status: "PENDING", direction: "APPLIED");
+        var before = _t.Snapshot();
+        var r = await _svc.ApproveMemberAsync(team.TeamId, p.AccountId, cap.AccountId);
+        Assert.Equal(before, _t.Snapshot());
+        Assert.Equal("Đội đã đủ quân số theo luật, không thể duyệt thêm.", r.Message);
+    }
+
+    [Fact]
+    public async Task RejectMember_InvitationCancelled_ApplicationRejected()
+    {
+        var game = _t.Game(); var cap = _t.Player("Đội trưởng"); var team = _t.Team(game, cap);
+        var invited = _t.Player("Được mời"); var applied = _t.Player("Ứng tuyển");
+        _t.Member(team, invited, "STARTER", status: "PENDING", direction: "INVITED");
+        _t.Member(team, applied, "STARTER", status: "PENDING", direction: "APPLIED");
+
+        Assert.Equal("Chỉ đội trưởng được từ chối đơn.", (await _svc.RejectMemberAsync(team.TeamId, invited.AccountId, applied.AccountId)).Message);
+        Assert.Equal("Đã hủy lời mời.", (await _svc.RejectMemberAsync(team.TeamId, invited.AccountId, cap.AccountId)).Message);
+        Assert.Equal("Đã từ chối đơn.", (await _svc.RejectMemberAsync(team.TeamId, applied.AccountId, cap.AccountId)).Message);
+        _t.Forget();
+        Assert.Equal(2, await _t.Db.TeamMembers.CountAsync(m => m.TeamId == team.TeamId && m.Status == "REJECTED"));
+    }
+
+    [Fact]
+    public async Task LeaveAndTransfer_RosterLocked_Rejected()
+    {
+        var game = _t.Game(); var cap = _t.Player("Đội trưởng"); var b = _t.Player("B");
+        var team = _t.Team(game, cap, starters: [b]);
+        _t.RegisterIn(team, "ONGOING");
+        var before = _t.Snapshot();
+        Assert.Equal("Đội hình đang bị khóa vì đội có giải đã chốt nhánh hoặc đang thi đấu. Vui lòng liên hệ BTC/Trọng tài.",
+            (await _svc.LeaveTeamAsync(team.TeamId, b.AccountId)).Message);
+        Assert.Equal("Đội hình đang bị khóa vì đội có giải đã chốt nhánh hoặc đang thi đấu.",
+            (await _svc.TransferCaptainAsync(team.TeamId, b.AccountId, cap.AccountId)).Message);
+        Assert.Equal(before, _t.Snapshot());
+    }
+
+    // Trang Quản trị đội từng ghi "Có 1 đơn đang chờ duyệt — Xem & duyệt ngay" cho LỜI MỜI đội vừa gửi, trong khi đội
+    // trưởng không duyệt thay được lời mời. Đếm riêng đơn ứng tuyển.
+    [Fact]
+    public async Task Dashboard_PendingSplitIntoApplicationsAndInvitations()
+    {
+        var game = _t.Game(); var cap = _t.Player("Đội trưởng"); var team = _t.Team(game, cap);
+        _t.Member(team, _t.Player("Được mời 1"), "STARTER", status: "PENDING", direction: "INVITED");
+        _t.Member(team, _t.Player("Được mời 2"), "STARTER", status: "PENDING", direction: "INVITED");
+        _t.Member(team, _t.Player("Ứng tuyển"), "STARTER", status: "PENDING", direction: "APPLIED");
+
+        var d = await _svc.GetDashboardAsync(team.TeamId);
+
+        Assert.Equal((3, 1), (d!.PendingCount, d.PendingApplicationCount));
+    }
+
+    // Trước 22/12 giải tán đội để lại lời mời / đơn ứng tuyển PENDING và tin tuyển người OPEN — tuyển thủ thấy đơn
+    // "đang chờ" một đội không còn tồn tại.
+    [Fact]
+    public async Task DisbandTeam_ClosesPendingInvitesApplicationsAndOpenPosts()
+    {
+        var game = _t.Game(); var cap = _t.Player("Đội trưởng"); var team = _t.Team(game, cap);
+        _t.Member(team, _t.Player("Được mời"), "STARTER", status: "PENDING", direction: "INVITED");
+        _t.Member(team, _t.Player("Ứng tuyển"), "STARTER", status: "PENDING", direction: "APPLIED");
+        _t.Db.RecruitmentPosts.Add(new RecruitmentPost
+        {
+            GameId = game.GameId, TeamId = team.TeamId, AuthorAccountId = cap.AccountId, PostType = "LOOKING_FOR_PLAYER",
+            Title = "Tuyển dự bị", Status = "OPEN", CreatedAt = DateTime.UtcNow
+        });
+        _t.Db.SaveChanges();
+
+        Assert.True((await _svc.DisbandTeamAsync(team.TeamId, cap.AccountId)).IsSuccess);
+
+        _t.Forget();
+        Assert.Equal(0, await _t.Db.TeamMembers.CountAsync(m => m.TeamId == team.TeamId && (m.Status == "PENDING" || m.Status == "ACTIVE")));
+        Assert.Equal("CLOSED", (await _t.Db.RecruitmentPosts.SingleAsync(p => p.TeamId == team.TeamId)).Status);
+        Assert.Empty(await _svc.GetMyInvitationsAsync(cap.AccountId));
+    }
+
+    // Đội vừa đủ quân số qua bất kỳ đường nào (mã mời, nhận lời mời, duyệt ở trang Đội hình) thì tin tuyển đóng và các
+    // lời mời / đơn còn chờ bị từ chối — bấm thử 22/12: đội 4/4 mà tin "Tuyển dự bị" vẫn mở, người khác vẫn ứng tuyển được.
+    private RecruitmentPost OpenPost(Game game, Team team, Account author)
+    {
+        var post = new RecruitmentPost
+        {
+            GameId = game.GameId, TeamId = team.TeamId, AuthorAccountId = author.AccountId, PostType = "LOOKING_FOR_PLAYER",
+            Title = "Tuyển dự bị", Status = "OPEN", CreatedAt = DateTime.UtcNow
+        };
+        _t.Db.RecruitmentPosts.Add(post);
+        _t.Db.SaveChanges();
+        return post;
+    }
+
+    private async Task AssertRecruitmentClosed(Team team)
+    {
+        _t.Forget();
+        Assert.Equal("CLOSED", (await _t.Db.RecruitmentPosts.SingleAsync(p => p.TeamId == team.TeamId)).Status);
+        Assert.Equal(0, await _t.Db.TeamMembers.CountAsync(m => m.TeamId == team.TeamId && m.Status == "PENDING"));
+        Assert.Equal(2, await _t.Db.TeamMembers.CountAsync(m => m.TeamId == team.TeamId && m.Status == "REJECTED"));   // giữ dòng
+    }
+
+    [Fact]
+    public async Task JoinByCode_LastSlot_ClosesPostAndRejectsPending()
+    {
+        var game = _t.Game(maxStarters: 2, maxSubs: 0); var cap = _t.Player("Đội trưởng"); var team = _t.Team(game, cap);
+        OpenPost(game, team, cap);
+        _t.Member(team, _t.Player("Được mời"), "STARTER", status: "PENDING", direction: "INVITED");
+        _t.Member(team, _t.Player("Ứng tuyển"), "STARTER", status: "PENDING", direction: "APPLIED");
+        var code = (await _svc.GenerateInviteAsync(team.TeamId, cap.AccountId, new CreateInviteRequest())).Data!;
+
+        Assert.True((await _svc.JoinByCodeAsync(code, _t.Player("Người vào bằng mã").AccountId)).IsSuccess);
+
+        await AssertRecruitmentClosed(team);
+    }
+
+    [Fact]
+    public async Task RespondInvitation_LastSlot_ClosesPostAndRejectsPending()
+    {
+        var game = _t.Game(maxStarters: 2, maxSubs: 0); var cap = _t.Player("Đội trưởng"); var team = _t.Team(game, cap);
+        OpenPost(game, team, cap);
+        var p = _t.Player("Được mời trước");
+        var inv = _t.Member(team, p, "STARTER", status: "PENDING", direction: "INVITED");
+        _t.Member(team, _t.Player("Được mời sau"), "STARTER", status: "PENDING", direction: "INVITED");
+        _t.Member(team, _t.Player("Ứng tuyển"), "STARTER", status: "PENDING", direction: "APPLIED");
+
+        Assert.True((await _svc.RespondInvitationAsync(inv.TeamMemberId, p.AccountId, accept: true)).IsSuccess);
+
+        await AssertRecruitmentClosed(team);
+    }
+
+    [Fact]
+    public async Task ApproveMember_LastSlot_ClosesPostAndRejectsPending()
+    {
+        var game = _t.Game(maxStarters: 2, maxSubs: 0); var cap = _t.Player("Đội trưởng"); var team = _t.Team(game, cap);
+        OpenPost(game, team, cap);
+        var p = _t.Player("Ứng tuyển được duyệt");
+        _t.Member(team, p, "STARTER", status: "PENDING", direction: "APPLIED");
+        _t.Member(team, _t.Player("Ứng tuyển khác"), "STARTER", status: "PENDING", direction: "APPLIED");
+        _t.Member(team, _t.Player("Được mời"), "STARTER", status: "PENDING", direction: "INVITED");
+
+        Assert.True((await _svc.ApproveMemberAsync(team.TeamId, p.AccountId, cap.AccountId)).IsSuccess);
+
+        await AssertRecruitmentClosed(team);
+    }
+
+    [Fact]
+    public async Task JoinByCode_SlotsLeft_PostAndPendingKept()
+    {
+        var game = _t.Game(maxStarters: 3, maxSubs: 1); var cap = _t.Player("Đội trưởng"); var team = _t.Team(game, cap);
+        OpenPost(game, team, cap);
+        _t.Member(team, _t.Player("Ứng tuyển"), "STARTER", status: "PENDING", direction: "APPLIED");
+        var code = (await _svc.GenerateInviteAsync(team.TeamId, cap.AccountId, new CreateInviteRequest())).Data!;
+
+        Assert.True((await _svc.JoinByCodeAsync(code, _t.Player("Người vào bằng mã").AccountId)).IsSuccess);   // 2/4
+
+        _t.Forget();
+        Assert.Equal("OPEN", (await _t.Db.RecruitmentPosts.SingleAsync(p => p.TeamId == team.TeamId)).Status);
+        Assert.Equal(1, await _t.Db.TeamMembers.CountAsync(m => m.TeamId == team.TeamId && m.Status == "PENDING"));
+    }
+
     // ===== CreateTeamAsync =====
 
     [Fact]

@@ -43,6 +43,8 @@ namespace ETOMS_API.Services.Impl
 
             if (team.CaptainAccountId != accountId)
                 throw new ForbiddenException("Chỉ có Đội trưởng mới được đăng tin tuyển người.");
+            if (team.Status != "ACTIVE")
+                throw new ConflictException("Đội đã giải tán, không đăng tin tuyển người được.");
 
             int activeMembersCount = team.TeamMembers.Count(tm => tm.Status == "ACTIVE");
             int maxRoster = team.Game.MaxStarters + team.Game.MaxSubstitutes;
@@ -189,6 +191,8 @@ namespace ETOMS_API.Services.Impl
                 Slot = "STARTER",
                 Status = "PENDING",
                 Direction = "APPLIED",
+                // Lời nhắn gửi đội trưởng (tối đa 500 ký tự, BR-FA-04) — trước 22/12 không lưu nên trang Đội hình không thấy.
+                Message = string.IsNullOrWhiteSpace(dto.Message) ? null : dto.Message.Trim(),
                 JoinedAt = DateTime.UtcNow
             };
 
@@ -197,7 +201,8 @@ namespace ETOMS_API.Services.Impl
             return true;
         }
 
-        // FA-05: Duyệt đơn ứng tuyển
+        // FA-05: Duyệt đơn ứng tuyển. Chỉ nhận đơn tuyển thủ TỰ NỘP (APPLIED) — lời mời do đội gửi phải chính tuyển thủ
+        // chấp nhận; trước 22/12 đội trưởng gọi thẳng API này là kéo được người được mời vào đội mà họ chưa đồng ý.
         public async Task<bool> ReviewApplicationAsync(int captainAccountId, int teamMemberId, ReviewApplicationDto dto)
         {
             using var transaction = await _context.Database.BeginTransactionAsync();
@@ -206,7 +211,7 @@ namespace ETOMS_API.Services.Impl
                 var member = await _context.TeamMembers
                     .Include(m => m.Team).ThenInclude(t => t.Game)
                     .Include(m => m.Team).ThenInclude(t => t.TeamMembers)
-                    .FirstOrDefaultAsync(m => m.TeamMemberId == teamMemberId && m.Status == "PENDING");
+                    .FirstOrDefaultAsync(m => m.TeamMemberId == teamMemberId && m.Status == "PENDING" && m.Direction == "APPLIED");
 
                 if (member == null)
                     throw new NotFoundException("Yêu cầu ứng tuyển không tồn tại hoặc đã xử lý.");
@@ -216,11 +221,18 @@ namespace ETOMS_API.Services.Impl
 
                 if (!dto.IsAccepted)
                 {
-                    _context.TeamMembers.Remove(member);
+                    // Giữ lại dòng (REJECTED) như khi từ chối ở trang Đội hình, để còn lịch sử.
+                    member.Status = "REJECTED";
                     await _context.SaveChangesAsync();
                     await transaction.CommitAsync();
                     return true;
                 }
+
+                // Cùng luật với trang Đội hình (TeamService.ApproveMemberAsync).
+                if (await IsRosterLockedAsync(member.TeamId))
+                    throw new ConflictException("Đội hình đang bị khóa vì đội có giải đã chốt nhánh hoặc đang thi đấu.");
+                if (await _context.TeamMembers.AnyAsync(m => m.AccountId == member.AccountId && m.GameId == member.GameId && m.Status == "ACTIVE"))
+                    throw new ConflictException("Không thể duyệt: người này đã thuộc một đội khác trong tựa game.");
 
                 int currentStarters = member.Team.TeamMembers.Count(m => m.Status == "ACTIVE" && m.Slot == "STARTER");
                 int currentSubs = member.Team.TeamMembers.Count(m => m.Status == "ACTIVE" && m.Slot == "SUBSTITUTE");
@@ -241,13 +253,15 @@ namespace ETOMS_API.Services.Impl
                 int totalActiveAfterAdd = currentStarters + currentSubs + 1;
                 int maxTotalRoster = member.Team.Game.MaxStarters + member.Team.Game.MaxSubstitutes;
 
+                // Đội vừa đủ người: đơn / lời mời còn chờ không thể nhận nữa → REJECTED (trước 22/12 xóa hẳn dòng, mất lịch sử,
+                // khác trang Đội hình), và đóng tin tuyển đang mở. Cùng luật với TeamService.CloseRecruitmentIfFullAsync.
                 if (totalActiveAfterAdd >= maxTotalRoster)
                 {
                     var otherPendingMembers = await _context.TeamMembers
                         .Where(m => m.TeamId == member.TeamId && m.TeamMemberId != teamMemberId && m.Status == "PENDING")
                         .ToListAsync();
 
-                    _context.TeamMembers.RemoveRange(otherPendingMembers);
+                    foreach (var other in otherPendingMembers) other.Status = "REJECTED";
 
                     var openLfpPosts = await _context.RecruitmentPosts
                         .Where(p => p.TeamId == member.TeamId && p.Status == "OPEN")
@@ -270,6 +284,13 @@ namespace ETOMS_API.Services.Impl
             }
         }
 
+        // Roster khóa khi đội có giải đang thi đấu hoặc đã khóa nhánh mà chưa kết thúc (giống TeamService).
+        private Task<bool> IsRosterLockedAsync(int teamId)
+            => _context.Registrations.AnyAsync(r =>
+                r.TeamId == teamId && r.Status == "APPROVED"
+                && (r.Tournament.Status == "ONGOING"
+                    || (r.Tournament.BracketLockedAt != null && r.Tournament.Status != "COMPLETED" && r.Tournament.Status != "CANCELLED")));
+
         // FA-06: Mời trực tiếp Free Agent
         public async Task<bool> InviteFreeAgentAsync(int captainAccountId, InviteFreeAgentDto dto)
         {
@@ -279,6 +300,8 @@ namespace ETOMS_API.Services.Impl
 
             if (team.CaptainAccountId != captainAccountId)
                 throw new ForbiddenException("Bạn không phải Đội trưởng của đội này.");
+            if (team.Status != "ACTIVE")
+                throw new ConflictException("Đội đã giải tán, không mời thêm được.");
 
             var player = await _context.Accounts.FindAsync(dto.PlayerAccountId);
             if (player == null || player.Status != "ACTIVE" || player.Role != "PLAYER")
@@ -302,14 +325,15 @@ namespace ETOMS_API.Services.Impl
             };
 
             _context.TeamMembers.Add(inviteMember);
-            // Báo tuyển thủ được mời: bấm vào là tới trang Lời mời để chấp nhận / từ chối.
+            // Báo tuyển thủ được mời: bấm vào là tới mục Lời mời ở "Các đội của tôi" để chấp nhận / từ chối.
+            // (Trước 22/12 trỏ /team/invites.html — đó là trang mã mời của ĐỘI TRƯỞNG, người được mời vào nhầm trang.)
             _context.Notifications.Add(new Notification
             {
                 AccountId = dto.PlayerAccountId,
                 NotificationType = "SYSTEM",
                 Title = "Lời mời vào đội",
-                Body = $"Đội {team.Name} mời bạn tham gia. Mở trang Lời mời để chấp nhận hoặc từ chối.",
-                LinkUrl = "/team/invites.html",
+                Body = $"Đội {team.Name} mời bạn tham gia. Vào \"Các đội của tôi\" để chấp nhận hoặc từ chối.",
+                LinkUrl = "/team/mine.html#invitations",
                 Channel = "IN_APP",
                 IsRead = false,
                 SentAt = DateTime.UtcNow

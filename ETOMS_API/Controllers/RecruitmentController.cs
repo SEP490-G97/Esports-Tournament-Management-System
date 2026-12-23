@@ -10,7 +10,7 @@ namespace ETOMS_API.Controllers
     // giờ chạy như tài khoản 0 không tồn tại. Không phải bài làm cá nhân của Quang Anh.
     [ApiController]
     [Route("api/[controller]")]
-    public class RecruitmentController : ControllerBase
+    public class RecruitmentController : ApiControllerBase
     {
         private readonly IRecruitmentService _recruitmentService;
         private readonly ICurrentUser _currentUser;
@@ -28,67 +28,67 @@ namespace ETOMS_API.Controllers
         }
 
         [HttpPost("lfp")]
-        public async Task<IActionResult> CreateLFP([FromBody] CreateLFPPostDto dto)
+        public Task<IActionResult> CreateLFP([FromBody] CreateLFPPostDto dto) => Guard(async () =>
         {
             if (!TryGetAccountId(out var accountId)) return Unauthorized();
             int postId = await _recruitmentService.CreateLFPPostAsync(accountId, dto);
             return CreatedAtAction(nameof(CreateLFP), new { id = postId }, new { Message = "Đăng tin LFP thành công", PostId = postId });
-        }
+        });
 
         [HttpPost("lft")]
-        public async Task<IActionResult> CreateLFT([FromBody] CreateLFTPostDto dto)
+        public Task<IActionResult> CreateLFT([FromBody] CreateLFTPostDto dto) => Guard(async () =>
         {
             if (!TryGetAccountId(out var accountId)) return Unauthorized();
             int postId = await _recruitmentService.CreateLFTPostAsync(accountId, dto);
             return CreatedAtAction(nameof(CreateLFT), new { id = postId }, new { Message = "Đăng tin LFT thành công", PostId = postId });
-        }
+        });
 
         [HttpGet("board")]
         [AllowAnonymous]
-        public async Task<IActionResult> GetBoard([FromQuery] RecruitmentBoardQueryDto query)
+        public Task<IActionResult> GetBoard([FromQuery] RecruitmentBoardQueryDto query) => Guard(async () =>
         {
             var result = await _recruitmentService.GetRecruitmentBoardAsync(query);
             return Ok(result);
-        }
+        });
 
         [HttpPost("apply")]
-        public async Task<IActionResult> Apply([FromBody] ApplyLFPPostDto dto)
+        public Task<IActionResult> Apply([FromBody] ApplyLFPPostDto dto) => Guard(async () =>
         {
             if (!TryGetAccountId(out var accountId)) return Unauthorized();
             await _recruitmentService.ApplyToLFPAsync(accountId, dto);
             return Ok(new { Message = "Gửi đơn ứng tuyển thành công." });
-        }
+        });
 
         [HttpPost("applications/{requestId}/review")]
-        public async Task<IActionResult> ReviewApplication(int requestId, [FromBody] ReviewApplicationDto dto)
+        public Task<IActionResult> ReviewApplication(int requestId, [FromBody] ReviewApplicationDto dto) => Guard(async () =>
         {
             if (!TryGetAccountId(out var accountId)) return Unauthorized();
             await _recruitmentService.ReviewApplicationAsync(accountId, requestId, dto);
             return Ok(new { Message = "Xử lý đơn ứng tuyển thành công." });
-        }
+        });
 
         // Đơn ứng tuyển đang chờ của tôi (Hồ sơ; trang Tìm đội ẩn nút "Ứng tuyển" với đội đã nộp).
         [HttpGet("my-applications")]
-        public async Task<IActionResult> MyApplications()
+        public Task<IActionResult> MyApplications() => Guard(async () =>
         {
             if (!TryGetAccountId(out var accountId)) return Unauthorized();
             return Ok(await _recruitmentService.GetMyApplicationsAsync(accountId));
-        }
+        });
 
         [HttpPost("applications/{teamMemberId:int}/withdraw")]
-        public async Task<IActionResult> WithdrawApplication(int teamMemberId)
+        public Task<IActionResult> WithdrawApplication(int teamMemberId) => Guard(async () =>
         {
             if (!TryGetAccountId(out var accountId)) return Unauthorized();
             await _recruitmentService.WithdrawApplicationAsync(accountId, teamMemberId);
             return Ok(new { Message = "Đã rút đơn ứng tuyển." });
-        }
+        });
 
         [HttpPost("invite")]
-        public async Task<IActionResult> InvitePlayer([FromBody] InviteFreeAgentDto dto)
+        public Task<IActionResult> InvitePlayer([FromBody] InviteFreeAgentDto dto) => Guard(async () =>
         {
             if (!TryGetAccountId(out var accountId)) return Unauthorized();
             await _recruitmentService.InviteFreeAgentAsync(accountId, dto);
             return Ok(new { Message = "Đã gửi lời mời tới người chơi." });
-        }
+        });
     }
 }

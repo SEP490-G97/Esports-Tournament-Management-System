@@ -137,6 +137,10 @@ public sealed class TournamentRegistrationService : ITournamentRegistrationServi
             TournamentLifecycle.MinTeams(tournament.Format, tournament.MaxTeams)));
     }
 
+    // ===== REG-01: Đội trưởng nộp đơn đăng ký giải (luồng chính 3) =====
+    // Kiểm theo thứ tự: người nộp → giải còn mở → điều kiện gửi (thể lệ, biên lai) → đội → mã cộng tác viên →
+    // đội chưa có đơn khác → đội hình. Lưu nháp thì dừng ở đây (chưa gửi Ban tổ chức). Gửi thật thì kiểm thêm tuyển thủ
+    // không nằm trong đơn khác của giải, rồi đơn vào PENDING (còn suất) hoặc WAITLISTED (hết suất — danh sách chờ).
     public async Task<Result<RegistrationResponse>> CreateAsync(
         int tournamentId,
         int accountId,
@@ -151,19 +155,9 @@ public sealed class TournamentRegistrationService : ITournamentRegistrationServi
 
         var requestedLineup = request.Lineup ?? [];
         var now = DateTime.UtcNow;
-        var account = await Query<Account>().FirstOrDefaultAsync(item => item.AccountId == accountId, cancellationToken);
-        if (account is null || account.EmailVerifiedAt is null || account.Status != "ACTIVE")
-        {
-            return Result.Failure<RegistrationResponse>(
-                "Tài khoản phải hoạt động và xác minh email trước khi đăng ký giải.",
-                StatusCodes.Status403Forbidden);
-        }
-        // PermissionMatrix REG-01: chỉ đội trưởng (tài khoản tuyển thủ) nộp đơn — BTC/Admin không thi đấu.
-        if (account.Role != "PLAYER")
-        {
-            return Result.Failure<RegistrationResponse>(
-                "Chỉ đội trưởng (tài khoản tuyển thủ) được đăng ký giải.", StatusCodes.Status403Forbidden);
-        }
+
+        var submitterError = await CheckSubmitterAsync(accountId, cancellationToken);
+        if (submitterError is not null) return submitterError;
 
         var tournament = await Query<Tournament>().Include(item => item.Game)
             .FirstOrDefaultAsync(item => item.TournamentId == tournamentId, cancellationToken);
@@ -175,59 +169,14 @@ public sealed class TournamentRegistrationService : ITournamentRegistrationServi
         {
             return Result.Failure<RegistrationResponse>("Giải hiện không nhận đăng ký.", StatusCodes.Status409Conflict);
         }
-        if (!request.SaveAsDraft && !request.AcceptRulebook)
-        {
-            return Result<RegistrationResponse>.FieldFailure(nameof(request.AcceptRulebook), "Bạn cần xác nhận đồng ý với thể lệ giải.");
-        }
-        if (!request.SaveAsDraft && tournament.RequirePaymentProof && tournament.EntryFee > 0 && paymentProof is null)
-        {
-            return Result<RegistrationResponse>.FieldFailure(nameof(paymentProof), "Giải yêu cầu tải biên lai lệ phí trước khi gửi đơn.");
-        }
-        if (declaredAmount < 0)
-        {
-            return Result<RegistrationResponse>.FieldFailure(nameof(declaredAmount), "Số tiền khai báo không được âm.");
-        }
+        var submitError = CheckSubmitConditions(request, tournament, paymentProof, declaredAmount);
+        if (submitError is not null) return submitError;
 
-        var team = await Query<Team>().FirstOrDefaultAsync(item => item.TeamId == request.TeamId, cancellationToken);
-        if (team is null || team.CaptainAccountId != accountId || team.Status != "ACTIVE")
-        {
-            return Result.Failure<RegistrationResponse>("Bạn không phải đội trưởng của đội hợp lệ.", StatusCodes.Status403Forbidden);
-        }
-        if (team.GameId != tournament.GameId)
-        {
-            return Result<RegistrationResponse>.FieldFailure(nameof(request.TeamId), "Đội và giải phải thuộc cùng một tựa game.");
-        }
-        // Đội phải đủ người thi đấu theo luật giải ngay từ đầu — kể cả khi chỉ lưu nháp.
-        var activeMembers = await Query<TeamMember>()
-            .CountAsync(item => item.TeamId == team.TeamId && item.Status == "ACTIVE", cancellationToken);
-        if (activeMembers < tournament.StarterCount)
-        {
-            return Result<RegistrationResponse>.FieldFailure(
-                nameof(request.TeamId),
-                $"Đội cần ít nhất {tournament.StarterCount} thành viên để đăng ký giải này (hiện có {activeMembers}). Hãy mời thêm thành viên trước.");
-        }
-        // Ban tổ chức không thi đấu giải của chính mình.
-        if (await Query<TeamMember>().AnyAsync(item => item.TeamId == team.TeamId && item.Status == "ACTIVE"
-                && item.AccountId == tournament.OrganizerAccountId, cancellationToken))
-        {
-            return Result<RegistrationResponse>.FieldFailure(
-                nameof(request.TeamId), "Đội có thành viên là Ban tổ chức của giải này nên không được đăng ký thi đấu giải đó.");
-        }
+        var (team, teamError) = await LoadTeamForRegistrationAsync(request.TeamId, accountId, tournament, cancellationToken);
+        if (team is null) return teamError!;
 
-        PromotionLink? promotionLink = null;
-        if (!string.IsNullOrWhiteSpace(request.PromotionLinkCode))
-        {
-            promotionLink = await Query<PromotionLink>().FirstOrDefaultAsync(
-                item => item.TournamentId == tournamentId
-                    && item.Code == request.PromotionLinkCode.Trim().ToUpperInvariant(),
-                cancellationToken);
-            if (promotionLink is null)
-            {
-                return Result<RegistrationResponse>.FieldFailure(
-                    nameof(request.PromotionLinkCode),
-                    "Mã cộng tác viên không hợp lệ cho giải đấu này.");
-            }
-        }
+        var (promotionLink, promotionError) = await FindPromotionLinkAsync(tournamentId, request.PromotionLinkCode, cancellationToken);
+        if (promotionError is not null) return promotionError;
 
         var existingDraft = await Query<Registration>()
             .Include(item => item.RegistrationLineups)
@@ -235,15 +184,7 @@ public sealed class TournamentRegistrationService : ITournamentRegistrationServi
                 && item.TeamId == team.TeamId
                 && item.Status == "DRAFT",
                 cancellationToken);
-        var duplicate = await Query<Registration>().AnyAsync(item =>
-            item.TournamentId == tournamentId
-            && item.TeamId == team.TeamId
-            && item.Status != "DRAFT"
-            && item.Status != "WITHDRAWN"
-            && item.Status != "REJECTED"
-            && item.Status != "EXPIRED",
-            cancellationToken);
-        if (duplicate)
+        if (await LiveRegistrations(tournamentId).AnyAsync(item => item.TeamId == team.TeamId, cancellationToken))
         {
             return Result.Failure<RegistrationResponse>("Đội đã có đơn còn hiệu lực trong giải này.", StatusCodes.Status409Conflict);
         }
@@ -258,61 +199,12 @@ public sealed class TournamentRegistrationService : ITournamentRegistrationServi
                 lineupValidation.StatusCode);
         }
 
-        if (!request.SaveAsDraft)
-        {
-            var selectedAccountIds = requestedLineup.Select(item => item.AccountId).Distinct().ToArray();
-            var playersAlreadyRegistered = await Query<RegistrationLineup>().AsNoTracking()
-                .Where(lineup => selectedAccountIds.Contains(lineup.AccountId)
-                    && lineup.Registration.TournamentId == tournamentId
-                    && (lineup.Registration.Status == "PENDING"
-                        || lineup.Registration.Status == "APPROVED"
-                        || lineup.Registration.Status == "WAITLISTED"))
-                .Select(lineup => lineup.AccountId)
-                .Distinct()
-                .ToArrayAsync(cancellationToken);
-            if (playersAlreadyRegistered.Length > 0)
-            {
-                var names = await Query<Account>().AsNoTracking().Where(a => playersAlreadyRegistered.Contains(a.AccountId))
-                    .Select(a => a.FullName).ToListAsync(cancellationToken);
-                return Result<RegistrationResponse>.FieldFailure(
-                    nameof(request.Lineup),
-                    $"{string.Join(", ", names)} đã có mặt trong đội hình đăng ký khác của giải này.");
-            }
-        }
-
         if (request.SaveAsDraft)
         {
-            var draft = existingDraft ?? new Registration
-            {
-                TournamentId = tournamentId,
-                TeamId = team.TeamId,
-                SubmittedByAccountId = accountId,
-                FinalPlacement = "NONE"
-            };
-            draft.Status = "DRAFT";
-            draft.RulebookVersionAccepted = null;
-            draft.ConsentAt = null;
-            draft.WaitlistPosition = null;
-            draft.WaitlistExpiresAt = null;
-            draft.PaymentStatus = "UNPAID";
-            draft.SubmittedAt = null;
-            draft.ReviewNote = null;
-            draft.ReviewedAt = null;
-            draft.RegistrationLineups.Clear();
-            foreach (var member in lineupValidation.Lineup)
-            {
-                draft.RegistrationLineups.Add(new RegistrationLineup
-                {
-                    AccountId = member.AccountId,
-                    Slot = member.Slot,
-                    PlayerCredentialId = member.CredentialId,
-                    InGameNameSnapshot = member.InGameName
-                });
-            }
-            if (existingDraft is null)
-            {
-                Add(draft);
-            }
+            var draft = existingDraft ?? NewRegistration(tournamentId, team.TeamId, accountId);
+            ResetToDraft(draft);
+            ReplaceLineup(draft, lineupValidation.Lineup);
+            if (existingDraft is null) Add(draft);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return Result.Success(
@@ -320,8 +212,11 @@ public sealed class TournamentRegistrationService : ITournamentRegistrationServi
                 "Đã lưu bản nháp riêng cho đội trưởng; bản nháp chưa được gửi cho ban tổ chức.");
         }
 
-        var occupied = await CountOccupiedSlotsAsync(tournamentId, now, cancellationToken);
-        var isWaitlisted = occupied >= tournament.MaxTeams;
+        var playerError = await CheckPlayersNotInOtherRegistrationAsync(tournamentId, requestedLineup, cancellationToken);
+        if (playerError is not null) return playerError;
+
+        // Hết suất (đã duyệt + đang chờ duyệt >= số đội tối đa) thì vào cuối danh sách chờ.
+        var isWaitlisted = await CountOccupiedSlotsAsync(tournamentId, now, cancellationToken) >= tournament.MaxTeams;
         StoredPrivateFile? storedPaymentProof = null;
         if (paymentProof is not null)
         {
@@ -334,40 +229,19 @@ public sealed class TournamentRegistrationService : ITournamentRegistrationServi
                 return Result<RegistrationResponse>.FieldFailure(nameof(paymentProof), exception.Message);
             }
         }
-        var registration = existingDraft ?? new Registration
-        {
-            TournamentId = tournamentId,
-            TeamId = team.TeamId,
-            SubmittedByAccountId = accountId,
-            FinalPlacement = "NONE"
-        };
+
+        var registration = existingDraft ?? NewRegistration(tournamentId, team.TeamId, accountId);
         registration.RulebookVersionAccepted = tournament.RulebookVersion;
         registration.ConsentAt = now;
         registration.Status = isWaitlisted ? "WAITLISTED" : "PENDING";
-        registration.WaitlistPosition = isWaitlisted
-            ? (await Query<Registration>()
-                .Where(item => item.TournamentId == tournamentId && item.Status == "WAITLISTED")
-                .Select(item => (int?)item.WaitlistPosition)
-                .MaxAsync(cancellationToken) ?? 0) + 1
-            : null;
+        registration.WaitlistPosition = isWaitlisted ? await NextWaitlistPositionAsync(tournamentId, cancellationToken) : null;
         registration.WaitlistExpiresAt = null;
         registration.PaymentStatus = storedPaymentProof is null ? "UNPAID" : "PROOF_SUBMITTED";
         registration.PromotionLinkId = promotionLink?.PromotionLinkId;
         registration.ReviewNote = null;
         registration.ReviewedAt = null;
         registration.SubmittedAt = now;
-        registration.RegistrationLineups.Clear();
-
-        foreach (var member in lineupValidation.Lineup)
-        {
-            registration.RegistrationLineups.Add(new RegistrationLineup
-            {
-                AccountId = member.AccountId,
-                Slot = member.Slot,
-                PlayerCredentialId = member.CredentialId,
-                InGameNameSnapshot = member.InGameName
-            });
-        }
+        ReplaceLineup(registration, lineupValidation.Lineup);
         if (storedPaymentProof is not null)
         {
             registration.PaymentRecords.Add(new PaymentRecord
@@ -380,11 +254,8 @@ public sealed class TournamentRegistrationService : ITournamentRegistrationServi
                 RecordedAt = now
             });
         }
+        if (existingDraft is null) Add(registration);
 
-        if (existingDraft is null)
-        {
-            Add(registration);
-        }
         await AddNotificationAsync(
             tournament.OrganizerAccountId,
             "Đơn đăng ký mới",
@@ -407,6 +278,7 @@ public sealed class TournamentRegistrationService : ITournamentRegistrationServi
         }
         catch
         {
+            // Lưu đơn thất bại thì xóa biên lai vừa ghi ra đĩa, không để tệp mồ côi.
             if (storedPaymentProof is not null)
             {
                 await _fileStorage.DeleteAsync(storedPaymentProof.RelativePath);
@@ -417,6 +289,172 @@ public sealed class TournamentRegistrationService : ITournamentRegistrationServi
             await GetRegistrationResponseAsync(registration.RegistrationId, cancellationToken),
             isWaitlisted ? "Đội đã được thêm vào danh sách chờ." : "Đã gửi đơn đăng ký, đang chờ ban tổ chức xét duyệt.");
     }
+
+    // --- Các bước của CreateAsync. Trả về null = qua bước đó; khác null = lỗi trả thẳng cho người dùng. ---
+
+    // Người nộp: tài khoản hoạt động, đã xác minh email, và là tuyển thủ (PermissionMatrix REG-01: BTC/Admin không thi đấu).
+    private async Task<Result<RegistrationResponse>?> CheckSubmitterAsync(int accountId, CancellationToken cancellationToken)
+    {
+        var account = await Query<Account>().FirstOrDefaultAsync(item => item.AccountId == accountId, cancellationToken);
+        if (account is null || account.EmailVerifiedAt is null || account.Status != "ACTIVE")
+        {
+            return Result.Failure<RegistrationResponse>(
+                "Tài khoản phải hoạt động và xác minh email trước khi đăng ký giải.",
+                StatusCodes.Status403Forbidden);
+        }
+        if (account.Role != "PLAYER")
+        {
+            return Result.Failure<RegistrationResponse>(
+                "Chỉ đội trưởng (tài khoản tuyển thủ) được đăng ký giải.", StatusCodes.Status403Forbidden);
+        }
+        return null;
+    }
+
+    // Gửi thật (không phải lưu nháp) phải đồng ý thể lệ; giải có lệ phí + bắt buộc biên lai thì phải kèm tệp biên lai.
+    private static Result<RegistrationResponse>? CheckSubmitConditions(
+        CreateRegistrationRequest request, Tournament tournament, IFormFile? paymentProof, decimal? declaredAmount)
+    {
+        if (!request.SaveAsDraft && !request.AcceptRulebook)
+        {
+            return Result<RegistrationResponse>.FieldFailure(nameof(request.AcceptRulebook), "Bạn cần xác nhận đồng ý với thể lệ giải.");
+        }
+        if (!request.SaveAsDraft && tournament.RequirePaymentProof && tournament.EntryFee > 0 && paymentProof is null)
+        {
+            return Result<RegistrationResponse>.FieldFailure(nameof(paymentProof), "Giải yêu cầu tải biên lai lệ phí trước khi gửi đơn.");
+        }
+        if (declaredAmount < 0)
+        {
+            return Result<RegistrationResponse>.FieldFailure(nameof(declaredAmount), "Số tiền khai báo không được âm.");
+        }
+        return null;
+    }
+
+    // Đội: người nộp là đội trưởng, đội còn hoạt động, cùng tựa game với giải, đủ người theo luật giải (kể cả khi
+    // chỉ lưu nháp), và không có thành viên nào là Ban tổ chức của chính giải này.
+    private async Task<(Team? Team, Result<RegistrationResponse>? Error)> LoadTeamForRegistrationAsync(
+        int teamId, int accountId, Tournament tournament, CancellationToken cancellationToken)
+    {
+        var team = await Query<Team>().FirstOrDefaultAsync(item => item.TeamId == teamId, cancellationToken);
+        if (team is null || team.CaptainAccountId != accountId || team.Status != "ACTIVE")
+        {
+            return (null, Result.Failure<RegistrationResponse>("Bạn không phải đội trưởng của đội hợp lệ.", StatusCodes.Status403Forbidden));
+        }
+        if (team.GameId != tournament.GameId)
+        {
+            return (null, Result<RegistrationResponse>.FieldFailure(nameof(CreateRegistrationRequest.TeamId), "Đội và giải phải thuộc cùng một tựa game."));
+        }
+        var activeMembers = await Query<TeamMember>()
+            .CountAsync(item => item.TeamId == team.TeamId && item.Status == "ACTIVE", cancellationToken);
+        if (activeMembers < tournament.StarterCount)
+        {
+            return (null, Result<RegistrationResponse>.FieldFailure(
+                nameof(CreateRegistrationRequest.TeamId),
+                $"Đội cần ít nhất {tournament.StarterCount} thành viên để đăng ký giải này (hiện có {activeMembers}). Hãy mời thêm thành viên trước."));
+        }
+        if (await Query<TeamMember>().AnyAsync(item => item.TeamId == team.TeamId && item.Status == "ACTIVE"
+                && item.AccountId == tournament.OrganizerAccountId, cancellationToken))
+        {
+            return (null, Result<RegistrationResponse>.FieldFailure(
+                nameof(CreateRegistrationRequest.TeamId), "Đội có thành viên là Ban tổ chức của giải này nên không được đăng ký thi đấu giải đó."));
+        }
+        return (team, null);
+    }
+
+    // Mã cộng tác viên (không bắt buộc): có nhập thì phải đúng mã của chính giải này.
+    private async Task<(PromotionLink? Link, Result<RegistrationResponse>? Error)> FindPromotionLinkAsync(
+        int tournamentId, string? code, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(code)) return (null, null);
+        var normalized = code.Trim().ToUpperInvariant();
+        var link = await Query<PromotionLink>().FirstOrDefaultAsync(
+            item => item.TournamentId == tournamentId && item.Code == normalized,
+            cancellationToken);
+        return link is null
+            ? (null, Result<RegistrationResponse>.FieldFailure(
+                nameof(CreateRegistrationRequest.PromotionLinkCode), "Mã cộng tác viên không hợp lệ cho giải đấu này."))
+            : (link, null);
+    }
+
+    // Một tuyển thủ chỉ được nằm trong MỘT đội hình đăng ký còn hiệu lực của mỗi giải (vd vừa rời đội A sang đội B).
+    private async Task<Result<RegistrationResponse>?> CheckPlayersNotInOtherRegistrationAsync(
+        int tournamentId, IReadOnlyCollection<RegistrationLineupRequest> lineup, CancellationToken cancellationToken)
+    {
+        var selectedAccountIds = lineup.Select(item => item.AccountId).Distinct().ToArray();
+        var playersAlreadyRegistered = await Query<RegistrationLineup>().AsNoTracking()
+            .Where(item => selectedAccountIds.Contains(item.AccountId)
+                && item.Registration.TournamentId == tournamentId
+                && (item.Registration.Status == "PENDING"
+                    || item.Registration.Status == "APPROVED"
+                    || item.Registration.Status == "WAITLISTED"))
+            .Select(item => item.AccountId)
+            .Distinct()
+            .ToArrayAsync(cancellationToken);
+        if (playersAlreadyRegistered.Length == 0) return null;
+
+        var names = await Query<Account>().AsNoTracking().Where(a => playersAlreadyRegistered.Contains(a.AccountId))
+            .Select(a => a.FullName).ToListAsync(cancellationToken);
+        return Result<RegistrationResponse>.FieldFailure(
+            nameof(CreateRegistrationRequest.Lineup),
+            $"{string.Join(", ", names)} đã có mặt trong đội hình đăng ký khác của giải này.");
+    }
+
+    // Đơn "còn hiệu lực" của giải = mọi trạng thái trừ nháp / đã rút / bị từ chối / hết hạn.
+    private IQueryable<Registration> LiveRegistrations(int tournamentId)
+        => Query<Registration>().Where(item => item.TournamentId == tournamentId
+            && item.Status != "DRAFT"
+            && item.Status != "WITHDRAWN"
+            && item.Status != "REJECTED"
+            && item.Status != "EXPIRED");
+
+    private static Registration NewRegistration(int tournamentId, int teamId, int accountId) => new()
+    {
+        TournamentId = tournamentId,
+        TeamId = teamId,
+        SubmittedByAccountId = accountId,
+        FinalPlacement = "NONE"
+    };
+
+    // Bản nháp: chưa gửi, chưa đồng ý thể lệ, chưa có vị trí chờ / thanh toán / kết quả xét duyệt.
+    private static void ResetToDraft(Registration draft)
+    {
+        draft.Status = "DRAFT";
+        draft.RulebookVersionAccepted = null;
+        draft.ConsentAt = null;
+        draft.WaitlistPosition = null;
+        draft.WaitlistExpiresAt = null;
+        draft.PaymentStatus = "UNPAID";
+        draft.SubmittedAt = null;
+        draft.ReviewNote = null;
+        draft.ReviewedAt = null;
+    }
+
+    // Ghi đè đội hình của đơn bằng đội hình vừa kiểm (kèm tên trong game chụp lại lúc nộp).
+    // Dòng cũ (của bản nháp) phải XÓA hẳn: chỉ Clear() là cắt quan hệ bắt buộc RegistrationLineup → Registration nên EF
+    // từ chối lưu — trước 23/12 lưu nháp lần hai hoặc gửi đơn từ bản nháp đều lỗi 500.
+    private void ReplaceLineup(Registration registration, IEnumerable<ValidatedLineupMember> lineup)
+    {
+        foreach (var old in registration.RegistrationLineups.ToList())
+        {
+            _unitOfWork.Repository<RegistrationLineup>().Remove(old);
+        }
+        registration.RegistrationLineups.Clear();
+        foreach (var member in lineup)
+        {
+            registration.RegistrationLineups.Add(new RegistrationLineup
+            {
+                AccountId = member.AccountId,
+                Slot = member.Slot,
+                PlayerCredentialId = member.CredentialId,
+                InGameNameSnapshot = member.InGameName
+            });
+        }
+    }
+
+    private async Task<int> NextWaitlistPositionAsync(int tournamentId, CancellationToken cancellationToken)
+        => (await Query<Registration>()
+            .Where(item => item.TournamentId == tournamentId && item.Status == "WAITLISTED")
+            .Select(item => (int?)item.WaitlistPosition)
+            .MaxAsync(cancellationToken) ?? 0) + 1;
 
     public async Task<Result<IReadOnlyList<RegistrationResponse>>> GetMineAsync(
         int accountId,
@@ -486,8 +524,11 @@ public sealed class TournamentRegistrationService : ITournamentRegistrationServi
             query = query.Where(item => item.Team.Name.Contains(term) || item.Team.Tag.Contains(term));
         }
 
+        // Việc cần làm lên trước: đơn chờ duyệt → danh sách chờ (theo vị trí) → các đơn đã xử lý; cùng nhóm thì theo giờ gửi.
+        // (Trước 23/12 đơn chờ duyệt xếp theo giờ gửi giữa các đơn đã duyệt, giải đông đội phải lật nhiều trang mới thấy.)
         var registrations = await query
-            .OrderBy(item => item.Status == "WAITLISTED" ? item.WaitlistPosition : int.MaxValue)
+            .OrderBy(item => item.Status == "PENDING" ? 0 : item.Status == "WAITLISTED" ? 1 : 2)
+            .ThenBy(item => item.Status == "WAITLISTED" ? item.WaitlistPosition : 0)
             .ThenBy(item => item.SubmittedAt)
             .ToListAsync(cancellationToken);
         var responses = await MapRegistrationsAsync(registrations, true, cancellationToken);

@@ -124,7 +124,7 @@
             if (!res.ok) return;
             var loader = new THREE.GLTFLoader();
             if (typeof THREE.DRACOLoader !== 'undefined')
-                loader.setDRACOLoader(new THREE.DRACOLoader().setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/libs/draco/'));
+                loader.setDRACOLoader(new THREE.DRACOLoader().setDecoderPath('/lib/three/draco/'));
             loader.load(url, function (gltf) {
                 var model = gltf.scene;
                 var box = new THREE.Box3().setFromObject(model);
