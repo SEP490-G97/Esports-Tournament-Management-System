@@ -8,6 +8,15 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ETOMS_API.Services.Impl
 {
+    // LUỒNG CHÍNH 1 — Trình tạo giải 6 bước (trang /tournament-setup, controller TournamentSetupController).
+    //   Bước 1  CreateStep1GeneralInfoAsync / UpdateStep1GeneralInfoAsync : tên, tựa game, thể thức, đơn vị tổ chức
+    //   Bước 2  UpdateStep2TimelineAsync   : 4 mốc thời gian + số đội tối đa
+    //   Bước 3  Get/UpdateStep3BoConfigAsync : số ván (Best of) từng vòng knockout
+    //   Bước 4  UpdateStep4FinanceAsync    : lệ phí, tài khoản nhận phí, giải thưởng
+    //   Bước 5  thể lệ — soạn ở TournamentRulebookService (không ở đây)
+    //   Bước 6  SaveStep6RequirementsAsync : yêu cầu hồ sơ; giải vẫn là Bản nháp
+    // Xuất bản làm riêng ở trang Quản lý giải (TournamentPublishService). Mọi lỗi nhập ném BadRequestException
+    // (câu tiếng Việt hiện cho người dùng); controller bắt và trả 400.
     public class TournamentSetupService : ITournamentSetupService
     {
         private readonly EtomsDbContext _context;
@@ -17,42 +26,51 @@ namespace ETOMS_API.Services.Impl
             _context = context;
         }
 
-
         private static readonly string[] Formats = { "SINGLE_ELIMINATION", "DOUBLE_ELIMINATION", "ROUND_ROBIN", "HYBRID" };
 
-        private static bool IsPowerOfTwo(int n) => n > 0 && (n & (n - 1)) == 0;
+        private const int MinTeams = 4;
+        private const int MaxTeamsLimit = 128;
 
-        private static int NextPowerOfTwo(int n)
-        {
-            var p = 1;
-            while (p < n) p <<= 1;
-            return p;
-        }
+        // Bấm Lưu lại ở bước 1 (sau F5) trong khoảng này thì dùng lại bản nháp vừa tạo thay vì tạo giải trùng tên.
+        private static readonly TimeSpan ReuseDraftWindow = TimeSpan.FromMinutes(30);
 
-        // TOUR-01, TOUR-03, TOUR-04: Tạo bước 1 kèm Thể thức & Cấu hình Hybrid Stage.
-        // Bảng Tournament bắt buộc có số đội, số tuyển thủ và các mốc thời gian (CHECK trong DB), nhưng
-        // wizard chỉ hỏi những thứ này ở bước 2 — nên bước 1 ghi giá trị tạm hợp lệ, bước 2 ghi đè.
+        // =====================================================================
+        // Bước 1 — thông tin chung + thể thức (TOUR-01, TOUR-03, TOUR-04)
+        // =====================================================================
+
+        // Tạo bản nháp. Bảng Tournament bắt buộc có số đội và các mốc thời gian (CHECK trong DB) nhưng wizard hỏi những
+        // thứ này ở bước 2 — nên bước 1 ghi giá trị tạm hợp lệ, bước 2 ghi đè.
         public async Task<int> CreateStep1GeneralInfoAsync(int organizerAccountId, Step1GeneralInfoDto dto)
         {
             var v = await ValidateStep1Async(organizerAccountId, dto);
-            // Mốc tạm: mở đăng ký từ ngày mai 1 tuần, khai mạc sau đó 2 ngày (bước 2 sẽ đặt lại).
+
+            // F5 / bấm Lưu lần nữa làm trang mất mã bản nháp vừa tạo → trước 22/12 sinh thêm giải trùng tên (#272, #273).
+            var recent = await FindRecentDraftAsync(organizerAccountId, v.Name);
+            if (recent != null)
+            {
+                ApplyStep1(recent, v, gameChanged: recent.GameId != v.Game.GameId);
+                recent.BannerUrl = UploadedBanner(dto.BannerUrl) ?? recent.BannerUrl;
+                await _context.SaveChangesAsync();
+                return recent.TournamentId;
+            }
+
             var today = DateTime.UtcNow.Date;
             var tournament = new Tournament
             {
                 OrganizerAccountId = organizerAccountId,
-                // Ảnh bìa chỉ nhận tệp đã lưu trong hệ thống (giống khi sửa giải); link ngoài phải qua nút Ảnh bìa.
-                BannerUrl = dto.BannerUrl?.Trim() is { } b && b.StartsWith("/uploads/", StringComparison.OrdinalIgnoreCase) ? b : null,
-                Region = string.IsNullOrWhiteSpace(dto.Location) ? null : dto.Location.Trim(),
-                ContactInfo = string.IsNullOrWhiteSpace(dto.ContactInfo) ? null : dto.ContactInfo.Trim(),
-                MaxTeams = v.Format == "HYBRID" ? NextPowerOfTwo(Math.Max(16, v.GroupCount!.Value * 2)) : 16,
+                BannerUrl = UploadedBanner(dto.BannerUrl),
+                Region = TrimOrNull(dto.Location),
+                ContactInfo = TrimOrNull(dto.ContactInfo),
+                MaxTeams = 16,
+                // Mốc tạm (bước 2 đặt lại): mở đăng ký từ ngày mai 1 tuần, khai mạc sau đó 2 ngày.
                 RegOpenAt = today.AddDays(1),
                 RegCloseAt = today.AddDays(8),
                 StartAt = today.AddDays(10),
                 Status = "DRAFT",
                 RulebookVersion = 1,
                 CreatedAt = DateTime.UtcNow,
-                // Lược đồ DEFAULT 1 cho 4 cột này, nhưng EF ghi giá trị thật (ValueGeneratedNever, PendingTables) — không gán
-                // thì giải tạo từ 18/11 thành "thi đấu trực tiếp" không có địa điểm (lỗi phát hiện 22/11). Bước 5 đặt lại 3 cột Require*.
+                // Lược đồ DEFAULT 1 cho 4 cột này nhưng EF luôn ghi giá trị thật (ValueGeneratedNever) — phải gán rõ,
+                // không thì giải thành "thi đấu trực tiếp" không có địa điểm (lỗi 22/11). Bước 6 đặt lại 3 cột Require*.
                 IsOnline = true,
                 RequireInGameName = true,
                 RequirePaymentProof = true,
@@ -64,26 +82,23 @@ namespace ETOMS_API.Services.Impl
             return tournament.TournamentId;
         }
 
-        // Quay lại bước 1 của trình tạo giải: SỬA bản nháp đã tạo (không sinh thêm giải nháp mới).
+        // Quay lại bước 1 sửa bản nháp đã tạo (không sinh thêm giải mới).
         public async Task<bool> UpdateStep1GeneralInfoAsync(int tournamentId, int organizerAccountId, Step1GeneralInfoDto dto)
         {
-            var tournament = await _context.Tournaments.FindAsync(tournamentId);
-            if (tournament == null || tournament.Status != "DRAFT")
-                throw new BadRequestException("Giải đấu không tồn tại hoặc đã công bố — sửa ở trang Sửa thông tin.");
+            var tournament = await LoadDraftAsync(tournamentId, "Giải đấu không tồn tại hoặc đã công bố — sửa ở trang Sửa thông tin.");
             var v = await ValidateStep1Async(tournament.OrganizerAccountId, dto);
-            var gameChanged = tournament.GameId != v.Game.GameId;
-            ApplyStep1(tournament, v, gameChanged);
-            if (v.Format == "HYBRID" && tournament.MaxTeams < v.GroupCount!.Value * 2)
-                tournament.MaxTeams = NextPowerOfTwo(v.GroupCount.Value * 2);
+            ApplyStep1(tournament, v, gameChanged: tournament.GameId != v.Game.GameId);
             await _context.SaveChangesAsync();
             return true;
         }
 
+        // Dữ liệu bước 1 đã kiểm xong, sẵn sàng ghi vào Tournament.
         private sealed record Step1Values(string Name, string Format, Game Game, int? GroupCount, int? AdvancePerGroup,
             string? Description, bool HasThirdPlace, string OrganizingUnit, int? OrganizationId);
 
         private static void ApplyStep1(Tournament t, Step1Values v, bool gameChanged)
         {
+            var roundsBefore = KnockoutShape(t).Rounds;
             t.Name = v.Name;
             t.Description = v.Description;
             t.OrganizingUnit = v.OrganizingUnit;
@@ -99,6 +114,11 @@ namespace ETOMS_API.Services.Impl
                 t.StarterCount = Math.Max(1, v.Game.MinStarters);
                 t.MaxSubstitutes = Math.Max(0, v.Game.MaxSubstitutes);
             }
+            // Đổi số bảng / số đội đi tiếp mà số đội tối đa không còn đủ thì nâng lên mức nhỏ nhất hợp lệ — người dùng
+            // có thể bấm thẳng sang bước sau mà không lưu lại bước 2.
+            if (v.Format == "HYBRID")
+                t.MaxTeams = Math.Max(t.MaxTeams, MinHybridTeams(v.GroupCount!.Value, v.AdvancePerGroup!.Value));
+            ForgetBestOfIfShapeChanged(t, roundsBefore);
         }
 
         private async Task<Step1Values> ValidateStep1Async(int organizerAccountId, Step1GeneralInfoDto dto)
@@ -115,105 +135,111 @@ namespace ETOMS_API.Services.Impl
             if (game == null || game.Status != "ACTIVE")
                 throw new BadRequestException("Tựa game được chọn không tồn tại hoặc đã ngừng hoạt động.");
 
-            int? groupCount = null, advancePerGroup = null;
-            if (format == "HYBRID")
-            {
-                // Góp ý nhóm 18/11: số bảng là lũy thừa của 2 (2, 4, 8, 16) để cây knockout sau vòng bảng cân.
-                if (dto.GroupCount is not (2 or 4 or 8 or 16))
-                    throw new BadRequestException("Số bảng đấu phải là lũy thừa của 2: 2, 4, 8 hoặc 16.");
-                if (dto.AdvancingPerGroup is not (>= 1 and <= 8))
-                    throw new BadRequestException("Số đội đi tiếp mỗi bảng phải từ 1 đến 8.");
-                groupCount = dto.GroupCount;
-                advancePerGroup = dto.AdvancingPerGroup;
-            }
-            else if (format == "ROUND_ROBIN")
-            {
-                groupCount = 1;                       // vòng tròn một bảng duy nhất
-            }
+            var (groupCount, advancePerGroup) = ValidateGroups(format, dto.GroupCount, dto.AdvancingPerGroup);
+
+            var org = await PickOrganizationAsync(organizerAccountId, dto.OrganizationId);
 
             var description = (dto.Description ?? "").Trim();
-            // Hướng 1 (nhóm chốt 17/11): Ban tổ chức là một TỔ CHỨC — giải luôn đứng tên một đơn vị tổ chức đã duyệt mà
-            // tài khoản là Chủ nhiệm hoặc Điều hành giải (Tournament.OrganizationID). Tài khoản chưa thuộc đơn vị nào
-            // thì phải lập đơn vị (chờ Admin duyệt) hoặc được một đơn vị mời vào trước. Không gõ tay tên đơn vị.
-            var identity = await GetOrganizerIdentityAsync(organizerAccountId);
-            if (identity.Organizations.Count == 0)
-                throw new BadRequestException("Bạn chưa thuộc đơn vị tổ chức nào đã được duyệt (với vai trò Chủ nhiệm hoặc Điều hành giải). Hãy lập đơn vị ở trang Tổ chức hoặc nhờ chủ nhiệm một đơn vị mời bạn.");
-            var org = dto.OrganizationId is int orgId
-                ? identity.Organizations.FirstOrDefault(o => o.OrganizationId == orgId)
-                  ?? throw new BadRequestException("Bạn chỉ chọn được đơn vị tổ chức đã duyệt mà bạn là chủ nhiệm hoặc người điều hành giải.")
-                : identity.Organizations.Count == 1
-                    ? identity.Organizations[0]
-                    : throw new BadRequestException("Hãy chọn đơn vị tổ chức đứng tên giải.");
-            string organizingUnit = org.Name;
-            int? organizationId = org.OrganizationId;
-            if (organizingUnit.Length > 200) organizingUnit = organizingUnit[..200];
             if (description.Length > 4000) throw new BadRequestException("Mô tả giải tối đa 4000 ký tự.");
-            // Cùng giới hạn với trang Sửa thông tin giải (TournamentSettingsValues) và cột Region VARCHAR(100), ContactInfo VARCHAR(300).
+            // Cùng giới hạn với trang Sửa thông tin giải và cột Region VARCHAR(100), ContactInfo VARCHAR(300).
             if ((dto.Location ?? "").Trim().Length > 100) throw new BadRequestException("Khu vực tối đa 100 ký tự.");
             if ((dto.ContactInfo ?? "").Trim().Length > 300) throw new BadRequestException("Thông tin liên hệ tối đa 300 ký tự.");
 
             return new Step1Values(name, format, game, groupCount, advancePerGroup,
                 description.Length == 0 ? null : description,
-                // Tranh hạng Ba chỉ có ở loại trực tiếp / vòng bảng rồi loại trực tiếp (loại kép: hạng Ba là đội thua chung kết nhánh thua).
+                // Tranh hạng Ba chỉ có ở loại trực tiếp và vòng bảng rồi loại trực tiếp (loại kép: hạng Ba là đội thua
+                // chung kết nhánh thua; vòng tròn: xếp theo điểm).
                 format is "SINGLE_ELIMINATION" or "HYBRID" && dto.HasThirdPlaceMatch,
-                organizingUnit, organizationId);
+                org.Name.Length > 200 ? org.Name[..200] : org.Name, org.OrganizationId);
         }
 
-        // TOUR-02: Step 2 Timeline & Quy mô
+        // Số bảng / số đội đi tiếp theo thể thức. Vòng tròn = một bảng; loại trực tiếp, loại kép = không có bảng.
+        private static (int? Groups, int? Advance) ValidateGroups(string format, int? groups, int? advance)
+        {
+            if (format == "ROUND_ROBIN") return (1, null);
+            if (format != "HYBRID") return (null, null);
+
+            // Góp ý nhóm 18/11: số bảng là lũy thừa của 2 để cây knockout sau vòng bảng cân.
+            if (groups is not (2 or 4 or 8 or 16))
+                throw new BadRequestException("Số bảng đấu phải là lũy thừa của 2: 2, 4, 8 hoặc 16.");
+            if (advance is not (>= 1 and <= 8))
+                throw new BadRequestException("Số đội đi tiếp mỗi bảng phải từ 1 đến 8.");
+            // Cùng luật với bước 2: số đội vào knockout tối đa một nửa số đội tham dự, mà số đội tối đa là 128.
+            if (MinHybridTeams(groups.Value, advance.Value) > MaxTeamsLimit)
+                throw new BadRequestException($"{groups} bảng × {advance} đội đi tiếp = {groups * advance} đội vào knockout, cần ít nhất {groups * advance * 2} đội tham dự — vượt mức tối đa 128 đội. Hãy giảm số bảng hoặc số đội đi tiếp mỗi bảng.");
+            return (groups, advance);
+        }
+
+        // Hướng 1 (nhóm chốt 17/11): giải luôn đứng tên một đơn vị tổ chức đã duyệt mà tài khoản là Chủ nhiệm hoặc
+        // Điều hành giải. Chỉ một đơn vị thì tự chọn; nhiều đơn vị thì người dùng phải chọn. Không gõ tay tên đơn vị.
+        private async Task<OrganizerOrganizationOption> PickOrganizationAsync(int organizerAccountId, int? organizationId)
+        {
+            var mine = (await GetOrganizerIdentityAsync(organizerAccountId)).Organizations;
+            if (mine.Count == 0)
+                throw new BadRequestException("Bạn chưa thuộc đơn vị tổ chức nào đã được duyệt (với vai trò Chủ nhiệm hoặc Điều hành giải). Hãy lập đơn vị ở trang Tổ chức hoặc nhờ chủ nhiệm một đơn vị mời bạn.");
+            if (organizationId is int id)
+                return mine.FirstOrDefault(o => o.OrganizationId == id)
+                    ?? throw new BadRequestException("Bạn chỉ chọn được đơn vị tổ chức đã duyệt mà bạn là chủ nhiệm hoặc người điều hành giải.");
+            return mine.Count == 1 ? mine[0] : throw new BadRequestException("Hãy chọn đơn vị tổ chức đứng tên giải.");
+        }
+
+        private Task<Tournament?> FindRecentDraftAsync(int organizerAccountId, string name)
+        {
+            var since = DateTime.UtcNow - ReuseDraftWindow;
+            return _context.Tournaments
+                .Where(t => t.OrganizerAccountId == organizerAccountId && t.Status == "DRAFT" && t.Name == name && t.CreatedAt >= since)
+                .OrderByDescending(t => t.TournamentId)
+                .FirstOrDefaultAsync();
+        }
+
+        // =====================================================================
+        // Bước 2 — thời gian + số đội (TOUR-02)
+        // =====================================================================
+
         public async Task<bool> UpdateStep2TimelineAsync(int tournamentId, Step2TimelineDto dto)
         {
-            var tournament = await _context.Tournaments.FindAsync(tournamentId);
-            if (tournament == null || tournament.Status != "DRAFT")
-                throw new BadRequestException("Giải đấu không tồn tại hoặc không ở trạng thái nháp.");
+            var tournament = await LoadDraftAsync(tournamentId, "Giải đấu không tồn tại hoặc không ở trạng thái nháp.");
 
-            var open = DateTime.SpecifyKind(dto.RegistrationOpenDate.ToUniversalTime(), DateTimeKind.Utc);
-            var close = DateTime.SpecifyKind(dto.RegistrationCloseDate.ToUniversalTime(), DateTimeKind.Utc);
-            var start = DateTime.SpecifyKind(dto.TournamentStartDate.ToUniversalTime(), DateTimeKind.Utc);
-            var end = DateTime.SpecifyKind(dto.TournamentEndDate.ToUniversalTime(), DateTimeKind.Utc);
+            var open = ToUtc(dto.RegistrationOpenDate);
+            var close = ToUtc(dto.RegistrationCloseDate);
+            var start = ToUtc(dto.TournamentStartDate);
+            var end = ToUtc(dto.TournamentEndDate);
 
-            // Góp ý nhóm 18/11: cả 4 mốc phải từ hiện tại trở đi (cho lệch 5 phút vì người dùng chọn giờ rồi mới bấm lưu).
-            var earliest = DateTime.UtcNow.AddMinutes(-5);
-            if (open < earliest)
+            // Góp ý nhóm 18/11: cả 4 mốc từ hiện tại trở đi (mở đăng ký cho lệch 5 phút vì người dùng chọn giờ rồi mới bấm lưu).
+            var now = DateTime.UtcNow;
+            if (open < now.AddMinutes(-5))
                 throw new BadRequestException("Thời gian mở đăng ký phải từ hiện tại trở đi, không chọn ngày đã qua.");
-            if (close <= DateTime.UtcNow || start <= DateTime.UtcNow || end <= DateTime.UtcNow)
+            if (close <= now || start <= now || end <= now)
                 throw new BadRequestException("Thời gian đóng đăng ký, khai mạc và kết thúc phải ở tương lai.");
-            if (ETOMS_API.Utils.TournamentTimeline.Check(open, close, start, end) is { } bad)
+            // Khoảng cách tối thiểu giữa các mốc (dùng chung với trang Sửa thông tin).
+            if (TournamentTimeline.Check(open, close, start, end) is { } bad)
                 throw new BadRequestException(bad.Message);
 
-            if (dto.MaxTeams < 4 || dto.MaxTeams > 128 || !IsPowerOfTwo(dto.MaxTeams))
+            if (dto.MaxTeams < MinTeams || dto.MaxTeams > MaxTeamsLimit || !IsPowerOfTwo(dto.MaxTeams))
                 throw new BadRequestException("Số đội tối đa phải là lũy thừa của 2, từ 4 đến 128 (4, 8, 16, 32, 64, 128).");
-
             if (tournament.Format == "HYBRID" && tournament.GroupCount is int groups && tournament.AdvancePerGroup is int advance)
             {
                 if (dto.MaxTeams < groups * 2)
                     throw new BadRequestException($"Với {groups} bảng, mỗi bảng cần ít nhất 2 đội — số đội tối đa phải từ {groups * 2} trở lên.");
                 if (groups * advance > dto.MaxTeams / 2)
-                    throw new BadRequestException($"{groups} bảng × {advance} đội đi tiếp = {groups * advance} đội vào knockout, quá nhiều so với {dto.MaxTeams} đội tham dự.");
+                    throw new BadRequestException($"{groups} bảng × {advance} đội đi tiếp = {groups * advance} đội vào knockout, quá nhiều so với {dto.MaxTeams} đội tham dự (tối đa một nửa, tức {dto.MaxTeams / 2} đội). Tăng số đội tối đa, hoặc quay lại bước 1 giảm số bảng / số đội đi tiếp mỗi bảng.");
             }
 
+            var roundsBefore = KnockoutShape(tournament).Rounds;
             tournament.RegOpenAt = open;
             tournament.RegCloseAt = close;
             tournament.StartAt = start;
             tournament.EndAt = end;
             tournament.MaxTeams = dto.MaxTeams;
-
+            ForgetBestOfIfShapeChanged(tournament, roundsBefore);
             await _context.SaveChangesAsync();
             return true;
         }
 
-        // TOUR-05: Step 3 Cấu hình Best-of theo vòng — lưu theo dạng "R1:1,R2:3,F:5" mà phần sinh
-        // nhánh/chuyển vòng đọc (StageTransitionService.BestOfFor): F = chung kết, Rn = vòng n của knockout.
-        // Số đội vào cây knockout và số vòng của cây (vòng N = chung kết). Vòng tròn: 0 vòng.
-        private static (int Teams, int Rounds) KnockoutShape(Tournament t)
-        {
-            if (t.Format == "ROUND_ROBIN") return (0, 0);
-            var teams = t.Format == "HYBRID" && t.GroupCount is int g && t.AdvancePerGroup is int a ? g * a : t.MaxTeams;
-            return (teams, (int)Math.Ceiling(Math.Log2(Math.Max(2, teams))));
-        }
-
-        // Chưa cấu hình thì gợi ý chuẩn phổ biến: các vòng đầu BO1, bán kết BO3, chung kết BO5.
-        private static int SuggestedBestOf(int round, int rounds) =>
-            round == rounds ? 5 : round == rounds - 1 ? 3 : 1;
+        // =====================================================================
+        // Bước 3 — Best of theo vòng knockout (TOUR-05)
+        // Lưu dạng "R1:1,R2:3,F:5" (F = chung kết, Rn = vòng n) — phần sinh nhánh đọc bằng StageTransitionService.BestOfFor.
+        // =====================================================================
 
         public async Task<Step3BoBoardDto> GetStep3BoConfigAsync(int tournamentId)
         {
@@ -241,112 +267,117 @@ namespace ETOMS_API.Services.Impl
 
         public async Task<bool> UpdateStep3BoConfigAsync(int tournamentId, Step3BoConfigDto dto)
         {
-            var tournament = await _context.Tournaments.FindAsync(tournamentId);
-            if (tournament == null || tournament.Status != "DRAFT")
-                throw new BadRequestException("Giải đấu không ở trạng thái hợp lệ để chỉnh sửa.");
-
+            var tournament = await LoadDraftAsync(tournamentId, "Giải đấu không ở trạng thái hợp lệ để chỉnh sửa.");
             if (dto?.RoundConfigs == null)
                 throw new BadRequestException("Thiếu cấu hình Best of.");
             if (dto.RoundConfigs.Any(r => r.BestOf is not (1 or 3 or 5 or 7)))
                 throw new BadRequestException("Số ván mỗi trận (Best of) chỉ được là 1, 3, 5 hoặc 7.");
 
             var (_, rounds) = KnockoutShape(tournament);
-            if (rounds == 0)
-            {
-                tournament.BestOfPerRound = null;      // vòng tròn không có cây knockout
-                await _context.SaveChangesAsync();
-                return true;
-            }
+            tournament.BestOfPerRound = rounds == 0
+                ? null                                              // vòng tròn: không có cây knockout
+                : FormatBestOfPerRound(ParseRoundConfigs(dto.RoundConfigs, rounds), rounds);
+            await _context.SaveChangesAsync();
+            return true;
+        }
 
+        // Số vòng → Best of. Bản cũ của giao diện gửi tên vòng ("Chung kết", "Bán kết", "Tứ kết") thay cho số vòng.
+        private static Dictionary<int, int> ParseRoundConfigs(List<RoundBoConfigDto> configs, int rounds)
+        {
             var byRound = new Dictionary<int, int>();
-            foreach (var r in dto.RoundConfigs)
+            foreach (var r in configs)
             {
-                int? round = r.RoundNo;
-                if (round is null)
-                {
-                    // Tương thích bản cũ gửi theo tên vòng.
-                    var label = (r.RoundName ?? "").Trim().ToLowerInvariant();
-                    round = label switch
-                    {
-                        "chung kết" => rounds,
-                        "bán kết" when rounds >= 2 => rounds - 1,
-                        "tứ kết" when rounds >= 3 => rounds - 2,
-                        _ => null
-                    };
-                    if (round is null) continue;
-                }
+                var round = r.RoundNo ?? RoundFromLabel(r.RoundName, rounds);
+                if (round is null) continue;
                 if (round < 1 || round > rounds)
                     throw new BadRequestException($"Vòng {round} không có trong nhánh của giải (giải có {rounds} vòng knockout).");
                 if (!byRound.TryAdd(round.Value, r.BestOf))
                     throw new BadRequestException($"Vòng {BracketLabels.KnockoutRound(rounds, round)} bị khai báo hai lần.");
             }
-            if (dto.RoundConfigs.Any(r => r.RoundNo.HasValue) && byRound.Count != rounds)
+            if (configs.Any(r => r.RoundNo.HasValue) && byRound.Count != rounds)
                 throw new BadRequestException("Hãy chọn Best of cho đủ tất cả các vòng.");
-
-            var parts = byRound.OrderBy(kv => kv.Key)
-                .Select(kv => (kv.Key == rounds ? "F" : "R" + kv.Key) + ":" + kv.Value).ToList();
-            var value = parts.Count == 0 ? null : string.Join(",", parts);
-            if (value is { Length: > 100 })
-                throw new BadRequestException("Cấu hình Best of quá dài.");
-            tournament.BestOfPerRound = value;
-
-            await _context.SaveChangesAsync();
-            return true;
+            return byRound;
         }
 
-        // TOUR-06: Step 4 Lệ phí & Giải thưởng
+        private static int? RoundFromLabel(string? label, int rounds) => (label ?? "").Trim().ToLowerInvariant() switch
+        {
+            "chung kết" => rounds,
+            "bán kết" when rounds >= 2 => rounds - 1,
+            "tứ kết" when rounds >= 3 => rounds - 2,
+            _ => null
+        };
+
+        private static string? FormatBestOfPerRound(Dictionary<int, int> byRound, int rounds)
+        {
+            if (byRound.Count == 0) return null;
+            var value = string.Join(",", byRound.OrderBy(kv => kv.Key).Select(kv => (kv.Key == rounds ? "F" : "R" + kv.Key) + ":" + kv.Value));
+            if (value.Length > 100) throw new BadRequestException("Cấu hình Best of quá dài.");
+            return value;
+        }
+
+        // Số đội vào cây knockout và số vòng của cây (vòng cuối = chung kết). Vòng tròn: 0 vòng.
+        private static (int Teams, int Rounds) KnockoutShape(Tournament t)
+        {
+            if (t.Format == "ROUND_ROBIN") return (0, 0);
+            var teams = t.Format == "HYBRID" && t.GroupCount is int g && t.AdvancePerGroup is int a ? g * a : t.MaxTeams;
+            return (teams, (int)Math.Ceiling(Math.Log2(Math.Max(2, teams))));
+        }
+
+        // Chưa cấu hình thì gợi ý chuẩn phổ biến: các vòng đầu BO1, bán kết BO3, chung kết BO5.
+        private static int SuggestedBestOf(int round, int rounds) =>
+            round == rounds ? 5 : round == rounds - 1 ? 3 : 1;
+
+        // Số ván lưu theo SỐ THỨ TỰ vòng ("R1:3,F:5"). Sửa bước 1–2 làm cây knockout đổi số vòng thì "R1" của cây cũ
+        // (bán kết) sẽ thành tứ kết của cây mới — nên xóa cấu hình cũ để bước 3 gợi ý lại (lỗi bấm thử 22/12).
+        private static void ForgetBestOfIfShapeChanged(Tournament t, int roundsBefore)
+        {
+            if (KnockoutShape(t).Rounds != roundsBefore) t.BestOfPerRound = null;
+        }
+
+        // =====================================================================
+        // Bước 4 — lệ phí + giải thưởng (TOUR-06). LI-02: chỉ lưu thông tin tài khoản nhận phí, không thanh toán.
+        // =====================================================================
+
         public async Task<bool> UpdateStep4FinanceAsync(int tournamentId, Step4FinanceDto dto)
         {
-            var tournament = await _context.Tournaments.FindAsync(tournamentId);
-            if (tournament == null || tournament.Status != "DRAFT")
-                throw new BadRequestException("Giải đấu không ở trạng thái hợp lệ.");
+            var tournament = await LoadDraftAsync(tournamentId, "Giải đấu không ở trạng thái hợp lệ.");
 
             if (dto.EntryFee < 0 || dto.EntryFee > 100_000_000)
                 throw new BadRequestException("Lệ phí tham gia phải từ 0 đến 100.000.000 VNĐ.");
-
-            // Ngân hàng phải nằm trong danh sách, số tài khoản 6–20 chữ số, chủ tài khoản IN HOA không dấu.
-            var error = ETOMS_API.Utils.BankAccount.TryCompose(dto.EntryFee, dto.BankName, dto.AccountNumber, dto.AccountName, out var bankInfo);
-            if (error is not null) throw new BadRequestException(error);
+            // Ngân hàng trong danh sách, số tài khoản 6–20 chữ số, chủ tài khoản IN HOA không dấu.
+            if (BankAccount.TryCompose(dto.EntryFee, dto.BankName, dto.AccountNumber, dto.AccountName, out var bankInfo) is { } error)
+                throw new BadRequestException(error);
             // BR-TOUR-08: cơ cấu giải thưởng tối đa 20.000 ký tự, như trang Sửa thông tin giải.
-            if ((dto.PrizePoolDescription ?? "").Trim().Length > 20000) throw new BadRequestException("Cơ cấu giải thưởng tối đa 20000 ký tự.");
+            if ((dto.PrizePoolDescription ?? "").Trim().Length > 20000)
+                throw new BadRequestException("Cơ cấu giải thưởng tối đa 20000 ký tự.");
 
             tournament.EntryFee = dto.EntryFee;
-            tournament.RequirePaymentProof = dto.EntryFee > 0;   // 19/12: cố định theo lệ phí
+            tournament.RequirePaymentProof = dto.EntryFee > 0;   // 19/12: có lệ phí thì bắt buộc biên lai
             tournament.BankAccountInfo = bankInfo;
-            tournament.PrizeStructure = string.IsNullOrWhiteSpace(dto.PrizePoolDescription) ? null : dto.PrizePoolDescription.Trim();
-
+            tournament.PrizeStructure = TrimOrNull(dto.PrizePoolDescription);
             await _context.SaveChangesAsync();
             return true;
         }
 
-        // Góp ý 25/11: tạo giải xong phải ở trạng thái Bản nháp (còn sửa được), chỉ công bố khi người tạo xác nhận.
-        // Bước 6 của trình tạo giải chỉ LƯU yêu cầu hồ sơ; công bố làm ở trang Quản lý giải (TournamentPublishService:
-        // kiểm đủ điều kiện xuất bản + hộp xác nhận).
+        // =====================================================================
+        // Bước 6 — yêu cầu hồ sơ. Góp ý 25/11: tạo xong vẫn là Bản nháp; công bố ở trang Quản lý giải
+        // (TournamentPublishService kiểm đủ điều kiện + hộp xác nhận).
+        // =====================================================================
+
         public async Task<bool> SaveStep6RequirementsAsync(int tournamentId, Step5RequirementDto dto)
         {
-            var tournament = await _context.Tournaments.FindAsync(tournamentId);
-            if (tournament == null || tournament.Status != "DRAFT")
-                throw new ConflictException("Giải đấu không tồn tại hoặc đã được công bố.");
-
-            tournament.RequireIdentityDocument = dto.RequireStudentCard;
-            tournament.RequirePaymentProof = tournament.EntryFee > 0;   // 19/12: cố định theo lệ phí — có lệ phí thì bắt buộc biên lai, miễn phí thì không
-            tournament.RequireInGameName = dto.RequireIgnVerify;
+            var tournament = await LoadDraftAsync(tournamentId, "Giải đấu không tồn tại hoặc đã được công bố.", conflict: true);
+            ApplyRequirements(tournament, dto);
             await _context.SaveChangesAsync();
             return true;
         }
 
-        // TOUR-07 (bản cũ): lưu yêu cầu hồ sơ và công bố ngay. Giao diện không còn gọi (công bố phải qua xác nhận ở
-        // trang Quản lý giải); giữ cho các kịch bản kiểm thử tự động tạo nhanh giải đã công bố.
+        // TOUR-07 (bản cũ): lưu yêu cầu hồ sơ và công bố ngay. Giao diện không còn gọi; giữ cho kịch bản kiểm thử tự động
+        // tạo nhanh giải đã công bố.
         public async Task<bool> FinalizeStep5PublishAsync(int tournamentId, Step5RequirementDto dto)
         {
-            var tournament = await _context.Tournaments.FindAsync(tournamentId);
-            if (tournament == null || tournament.Status != "DRAFT")
-                throw new ConflictException("Giải đấu không tồn tại hoặc đã được công bố.");
-
-            tournament.RequireIdentityDocument = dto.RequireStudentCard;
-            tournament.RequirePaymentProof = tournament.EntryFee > 0;   // 19/12: cố định theo lệ phí — có lệ phí thì bắt buộc biên lai, miễn phí thì không
-            tournament.RequireInGameName = dto.RequireIgnVerify;
-
+            var tournament = await LoadDraftAsync(tournamentId, "Giải đấu không tồn tại hoặc đã được công bố.", conflict: true);
+            ApplyRequirements(tournament, dto);
             tournament.Status = "PUBLISHED";
             // Chưa chọn bộ luật thì gắn bộ luật mặc định của game (để đội xếp được vị trí trong đội hình).
             if (!await _context.TournamentRulesets.AnyAsync(tr => tr.TournamentId == tournamentId))
@@ -355,13 +386,22 @@ namespace ETOMS_API.Services.Impl
                 if (pick is not null)
                     _context.TournamentRulesets.Add(new TournamentRuleset { TournamentId = tournamentId, GameRulesetId = pick.GameRulesetId, CreatedAt = DateTime.UtcNow });
             }
-
             await _context.SaveChangesAsync();
             return true;
         }
 
-        // Đơn vị tổ chức của tài khoản tạo giải: tên tài khoản + các đơn vị tổ chức đã duyệt (ACTIVE) mà tài khoản
-        // đang là chủ nhiệm (CHAIR) hoặc người điều hành giải (TOURNAMENT_OPERATOR).
+        private static void ApplyRequirements(Tournament t, Step5RequirementDto dto)
+        {
+            t.RequireIdentityDocument = dto.RequireStudentCard;
+            t.RequireInGameName = dto.RequireIgnVerify;
+            t.RequirePaymentProof = t.EntryFee > 0;   // 19/12: cố định theo lệ phí, không theo ô người dùng gửi
+        }
+
+        // =====================================================================
+        // Đơn vị tổ chức, ảnh bìa, quyền
+        // =====================================================================
+
+        // Tên tài khoản + các đơn vị đã duyệt (ACTIVE) mà tài khoản là Chủ nhiệm (CHAIR) hoặc Điều hành giải (TOURNAMENT_OPERATOR).
         public async Task<OrganizerIdentityDto> GetOrganizerIdentityAsync(int accountId)
         {
             var name = await _context.Accounts.Where(a => a.AccountId == accountId).Select(a => a.FullName).FirstOrDefaultAsync() ?? string.Empty;
@@ -390,6 +430,7 @@ namespace ETOMS_API.Services.Impl
             return account is not null && (account.Role == "ORGANIZER" || account.Role == "ADMIN");
         }
 
+        // null = không có giải; true = người tạo giải hoặc Admin.
         public async Task<bool?> CanManageAsync(int tournamentId, int accountId)
         {
             var tournament = await _context.Tournaments.FindAsync(tournamentId);
@@ -398,5 +439,39 @@ namespace ETOMS_API.Services.Impl
             var account = await _context.Accounts.FindAsync(accountId);
             return account is not null && account.Role == "ADMIN";
         }
+
+        // =====================================================================
+        // Hàm phụ
+        // =====================================================================
+
+        // Các bước 1–6 chỉ sửa được giải đang là Bản nháp.
+        private async Task<Tournament> LoadDraftAsync(int tournamentId, string notDraftMessage, bool conflict = false)
+        {
+            var tournament = await _context.Tournaments.FindAsync(tournamentId);
+            if (tournament != null && tournament.Status == "DRAFT") return tournament;
+            throw conflict ? new ConflictException(notDraftMessage) : new BadRequestException(notDraftMessage);
+        }
+
+        // Ảnh bìa chỉ nhận tệp đã lưu trong hệ thống (/uploads/...); link ngoài phải qua nút Ảnh bìa (tải về rồi lưu).
+        private static string? UploadedBanner(string? url) =>
+            url?.Trim() is { } u && u.StartsWith("/uploads/", StringComparison.OrdinalIgnoreCase) ? u : null;
+
+        private static string? TrimOrNull(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+        private static DateTime ToUtc(DateTime d) => DateTime.SpecifyKind(d.ToUniversalTime(), DateTimeKind.Utc);
+
+        private static bool IsPowerOfTwo(int n) => n > 0 && (n & (n - 1)) == 0;
+
+        private static int NextPowerOfTwo(int n)
+        {
+            var p = 1;
+            while (p < n) p <<= 1;
+            return p;
+        }
+
+        // Vòng bảng rồi loại trực tiếp: số đội tối đa nhỏ nhất hợp lệ — mỗi bảng ít nhất 2 đội, số đội vào knockout
+        // (bảng × đi tiếp) tối đa một nửa số đội tham dự, là lũy thừa của 2 và ít nhất 4.
+        private static int MinHybridTeams(int groups, int advance) =>
+            NextPowerOfTwo(Math.Max(MinTeams, Math.Max(groups * 2, groups * advance * 2)));
     }
 }

@@ -59,8 +59,6 @@
                     var res = await Api.del('/api/teams/' + teamId + '/invite');
                     Ui.showAlert(document.getElementById('flash'), 'success', res.message);
                     await load();
-        // Thời gian thực (04/12): người khác đổi dữ liệu liên quan thì danh sách tự cập nhật, không phải tải lại trang.
-        if (window.EtomsLive) EtomsLive.watch(["teammember:*", "team:*"], function () { load(); });
                 } catch (err) {
                     Ui.showAlert(document.getElementById('flash'), 'danger', err.message);
                 }
@@ -104,5 +102,9 @@
         var me = await Ui.requireAuth();
         if (!me) return;
         await load();
+        // Thời gian thực: mã mời nằm trên dòng Team, nên nghe đúng đội này ("team:{id}" theo địa chỉ trang). Trước 22/12
+        // dòng này nằm nhầm trong nút "Thu hồi mã": chưa thu hồi lần nào thì trang không tự vẽ lại, mỗi lần thu hồi lại
+        // đăng ký thêm một lần.
+        if (window.EtomsLive) EtomsLive.watch(null, load);
     });
 })();

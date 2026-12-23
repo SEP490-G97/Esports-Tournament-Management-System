@@ -176,8 +176,9 @@ public class UiFlowTests(BrowserFixture b)
     [UiFact]
     public async Task Organizer_DisciplineSponsorsAuditLog_ThroughPages()
     {
+        // Bỏ giải do các test khác tạo (tên "Giải Kiểm Thử …"): chạy chung thì các test đó đổi trạng thái giải giữa chừng.
         var tid = await TestDb.ScalarAsync<int>(@"SELECT COALESCE(MAX(t.TournamentID), 0) FROM Tournament t WHERE t.Status='ONGOING' AND t.OrganizerAccountID=6
-            AND t.PenaltyThreshold IS NULL AND EXISTS (SELECT 1 FROM Registration r WHERE r.TournamentID=t.TournamentID AND r.Status='APPROVED')");
+            AND t.PenaltyThreshold IS NULL AND t.Name NOT LIKE 'Giải Kiểm Thử%' AND EXISTS (SELECT 1 FROM Registration r WHERE r.TournamentID=t.TournamentID AND r.Status='APPROVED')");
         Assert.True(tid > 0, "No ongoing tournament of btc.tuan in the test database.");
         var (ctx, page, errors) = await b.NewPageAsync();
         await b.LoginAsync(page, "btc.tuan@demo.etoms");

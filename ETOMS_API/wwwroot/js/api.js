@@ -107,6 +107,16 @@ var Api = (function () {
         return { ok: res.ok, status: res.status, text: await res.text() };
     }
 
+    // Token JWT hết hạn trong vòng 30 giây tới (đọc "exp" trong phần giữa của token; đọc không được thì coi như còn hạn).
+    function tokenExpiringSoon(token) {
+        if (!token) return false;
+        try {
+            var part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+            var exp = JSON.parse(atob(part + '==='.slice((part.length + 3) % 4))).exp;
+            return typeof exp === 'number' && exp * 1000 < Date.now() + 30000;
+        } catch (e) { return false; }
+    }
+
     // fetch kèm JWT, tự làm mới token 1 lần khi 401. Trả Response thô (dùng chung cho JSON lẫn tệp).
     async function authedFetch(url, opts) {
         opts = opts || { method: 'GET', credentials: 'same-origin', headers: {} };
@@ -120,6 +130,12 @@ var Api = (function () {
 
         var res;
         try {
+            // 23/12: trang công khai (trang trận, nhánh đấu, đội…) KHÔNG trả 401 khi token hết hạn — máy chủ coi như khách
+            // và trả bản cho khách. Trang để mở quá 15 phút rồi tự cập nhật thì đội trưởng / trọng tài mất hết nút thao tác.
+            // Nên token sắp hết hạn thì làm mới TRƯỚC khi gửi (làm mới hỏng thì gửi như cũ, máy chủ coi là khách).
+            if (hasAuth && tokenExpiringSoon(Auth.getAccessToken())) {
+                try { await Auth.refresh(); } catch (e) { }
+            }
             res = await attempt();
             // Token hết hạn (hoặc tab mới chưa có token nhưng còn cookie "ghi nhớ đăng nhập"):
             // làm mới 1 lần rồi gửi lại. Làm mới thất bại = khách — trả nguyên 401 cho trang tự xử lý,

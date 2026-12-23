@@ -399,7 +399,7 @@
     }
 
     // ---------- Thông báo thời gian thực (SignalR, Hubs/NotificationHub.cs) ----------
-    var SIGNALR_SRC = 'https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.7/signalr.min.js';
+    var SIGNALR_SRC = '/lib/signalr/signalr.min.js';
     function loadScriptOnce(src) {
         return new Promise(function (resolve, reject) {
             if (window.signalR) return resolve();
@@ -522,13 +522,13 @@
     var HOME_TOPICS = ['tournament:*', 'livestream:*', 'contentitem:*', 'tournamentsponsor:*', 'systembanner:*', 'systemannouncement:*', 'team:*', 'game:*'];
     var LIST_TOPICS = {
         '/': HOME_TOPICS, '/index.html': HOME_TOPICS,
-        '/tournament/index.html': ['tournament:*', 'tournamentregistration:*'],
+        '/tournament/index.html': ['tournament:*', 'registration:*'],
         '/team/index.html': ['team:*', 'teammember:*'],
         '/news/index.html': ['contentitem:*'],
         '/organization/index.html': ['organization:*', 'organizationmember:*'],
         '/result/disputes.html': ['dispute:*'],
         '/result/history.html': ['matchreport:*', 'match:*', 'dispute:*'],
-        '/registration/organizer.html': ['tournament:*', 'tournamentregistration:*'],
+        '/registration/organizer.html': ['tournament:*', 'registration:*'],
         '/admin/index.html': ['account:*', 'organization:*', 'tournament:*', 'contentitem:*'],
         '/admin/user.html': ['account:*'],
         '/admin/news.html': ['contentitem:*'],
@@ -545,6 +545,9 @@
         var a = document.activeElement;
         return !!(a && (a.isContentEditable || (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'button' && a.type !== 'submit')));
     }
+    // Đang mở hộp thoại: modal Bootstrap (.modal.show) hoặc hộp xác nhận/nhập của ETOMS (#etoms-modal = .modal-overlay.show).
+    // Trước 22/12 chỉ dò .modal.show nên lúc đang mở "Loại X khỏi đội?" trang vẫn có thể bị tải lại ngầm.
+    function dialogOpen() { return !!document.querySelector('.modal.show, .modal-overlay.show'); }
     // Không có nút "Có dữ liệu mới" (góp ý 04/12: "như chat — có là tự lên"). Lúc không vẽ lại được ngay (đang gõ, form
     // đang điền dở) thì CHỜ rồi tự cập nhật; hỏi lại mỗi 2 giây.
     var waitTimer = null;
@@ -574,7 +577,7 @@
     }
     function runWatcher(w, got) {
         if (w.guard && typedSinceSave() && formDirtyIn(w.guard)) { retryLater(got); return; }   // đang điền dở form trong vùng: chờ xong rồi tự cập nhật
-        if (!w.whileTyping && (focusEditing() || !!document.querySelector('.modal.show'))) {
+        if (!w.whileTyping && (focusEditing() || dialogOpen())) {
             liveQueue = got.concat(liveQueue); clearTimeout(liveTimer); liveTimer = setTimeout(flushLive, 1500); return;
         }
         w.last = Date.now();
@@ -593,7 +596,7 @@
         if (!got.length) return;
         if (document.hidden) { liveQueue = got; livePendingHidden = true; return; }   // quay lại tab mới cập nhật
         // Đang gõ / đang mở hộp thoại: chưa vẽ lại (mất chữ đang gõ), thử lại sau.
-        var typing = focusEditing() || !!document.querySelector('.modal.show');
+        var typing = focusEditing() || dialogOpen();
         var mine = pageTopics(), handled = false, deferred = false;
         liveWatchers.forEach(function (w) {
             var want = w.topics || mine;
@@ -654,6 +657,13 @@
             if (!document.hidden && livePendingHidden) { livePendingHidden = false; flushLive(); }
         });
         onRealtime('changed', onChanged);
+        // Nối lại sau khi mất kết nối: thay đổi trong lúc mất không tới được → báo cho mọi hàm tải của trang như vừa có
+        // thay đổi (đi đúng đường thường: đang gõ thì chờ). Trang không đăng ký hàm tải thì thôi, không tải lại cả trang.
+        onRealtime('_reconnected', function () {
+            var topics = [];
+            liveWatchers.forEach(function (w) { topics = topics.concat(w.topics || pageTopics()); });
+            if (topics.length) onChanged({ topics: topics });
+        });
     }
     // Thẻ nhỏ ở góc màn hình khi có thông báo mới; bấm vào mở liên kết (nếu là trang trong ETOMS).
     function showNotifyToast(n) {

@@ -52,111 +52,120 @@ public class BracketService : IBracketService
         => await _uow.Repository<Tournament>().AnyAsync(t => t.TournamentId == tournamentId && t.OrganizerAccountId == accountId);
 
     // ===== BRK-01 + BRK-02 + BRK-04 + BRK-06 =====
+    // Sinh (hoặc sinh lại) nhánh đấu: kiểm điều kiện → chốt thứ tự hạt giống → xóa cây cũ → dựng cây mới theo thể thức.
+    // Xóa + dựng chung một transaction: lỗi giữa chừng thì cây CŨ còn nguyên, không có trạng thái dở dang.
     public async Task<Result> GenerateBracketAsync(int tournamentId, GenerateBracketRequest request, int organizerAccountId)
     {
         using var opLock = TournamentOpLock.TryEnter(tournamentId); // chặn bấm nhiều lần / 2 tab chạy song song
         if (opLock is null) return Result.Failure(TournamentOpLock.BusyMessage, StatusCodes.Status409Conflict);
         var tournament = await _uow.Repository<Tournament>().GetByIdAsync(tournamentId);
         if (tournament is null) return Result.Failure("Không tìm thấy giải đấu.");
-        if (tournament.OrganizerAccountId != organizerAccountId) return Result.Failure("Chỉ ban tổ chức của giải được sinh nhánh đấu.");
-        if (tournament.BracketLockedAt != null) return Result.Failure("Nhánh đấu đã khóa, không thể sinh lại.");
-        if (tournament.Status is "COMPLETED" or "CANCELLED") return Result.Failure("Giải đã kết thúc hoặc đã hủy.");
-        // UC-20: Ban tổ chức đóng đăng ký rồi mới sinh nhánh — còn nhận đăng ký thì danh sách đội chưa chốt.
-        if (DateTime.UtcNow < tournament.RegCloseAt)
-            return Result.Failure($"Giải còn nhận đăng ký đến {tournament.RegCloseAt.AddHours(7):HH:mm dd/MM/yyyy}. Chỉ sinh nhánh sau khi đóng đăng ký.");
+        if (CannotGenerateReason(tournament, organizerAccountId) is { } blocked) return Result.Failure(blocked);
 
         var approved = await GetApprovedTeamsAsync(tournamentId);
+        if (NotEnoughTeamsReason(tournament, approved.Count) is { } tooFew) return Result.Failure(tooFew);
+
+        var (seedOrder, randomSeed, seedError) = ChooseSeedOrder(request, approved);
+        if (seedError is not null) return Result.Failure(seedError);
+
+        await using var transaction = await _uow.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+        await DeleteOldBracketAsync(tournamentId);
+        // HYBRID dùng chung bộ sinh vòng bảng với ROUND_ROBIN (đã chia theo Tournament.GroupCount) —
+        // vòng knockout sau vòng bảng do StageTransitionService (BRK-08) tạo riêng khi vòng bảng xong.
+        if (tournament.Format is "ROUND_ROBIN" or "HYBRID")
+            await GenerateRoundRobinAsync(tournament, seedOrder!, request.SeedingMethod, randomSeed);
+        else if (DoubleElimination.IsDoubleElimination(tournament.Format))
+            await GenerateDoubleEliminationAsync(tournament, seedOrder!, request.SeedingMethod, randomSeed);
+        else
+            await GenerateSingleEliminationAsync(tournament, seedOrder!, request.SeedingMethod, randomSeed);
+        await transaction.CommitAsync();
+        return Result.Success("Đã sinh nhánh đấu thành công.");
+    }
+
+    // Giải không cho sinh nhánh lúc này (sai người, đã khóa, đã xong / hủy, còn nhận đăng ký) → lý do; được thì null.
+    private static string? CannotGenerateReason(Tournament tournament, int organizerAccountId)
+    {
+        if (tournament.OrganizerAccountId != organizerAccountId) return "Chỉ ban tổ chức của giải được sinh nhánh đấu.";
+        if (tournament.BracketLockedAt != null) return "Nhánh đấu đã khóa, không thể sinh lại.";
+        if (tournament.Status is "COMPLETED" or "CANCELLED") return "Giải đã kết thúc hoặc đã hủy.";
+        // UC-20: Ban tổ chức đóng đăng ký rồi mới sinh nhánh — còn nhận đăng ký thì danh sách đội chưa chốt.
+        if (DateTime.UtcNow < tournament.RegCloseAt)
+            return $"Giải còn nhận đăng ký đến {tournament.RegCloseAt.AddHours(7):HH:mm dd/MM/yyyy}. Chỉ sinh nhánh sau khi đóng đăng ký.";
+        return null;
+    }
+
+    // Đủ đội và số bảng hợp lệ chưa → lý do; được thì null.
+    private static string? NotEnoughTeamsReason(Tournament tournament, int approvedCount)
+    {
         // Nhóm chốt 23/11: phải có NHIỀU HƠN MỘT NỬA số suất được duyệt (không dưới 2; Loại kép 3) mới sinh nhánh / khai mạc.
         var minTeams = TournamentLifecycle.MinTeams(tournament.Format, tournament.MaxTeams);
-        if (approved.Count < minTeams)
-            return Result.Failure($"Cần ít nhất {minTeams} đội đã được duyệt (hơn một nửa trong {tournament.MaxTeams} suất) để sinh nhánh đấu — hiện có {approved.Count} đội. Hãy gia hạn đăng ký hoặc hủy giải.");
+        if (approvedCount < minTeams)
+            return $"Cần ít nhất {minTeams} đội đã được duyệt (hơn một nửa trong {tournament.MaxTeams} suất) để sinh nhánh đấu — hiện có {approvedCount} đội. Hãy gia hạn đăng ký hoặc hủy giải.";
         // Tên bảng là một chữ cái A–Z: quá 26 bảng thì bảng thứ 27 thành ký hiệu "[" (09/12).
         if (tournament.Format is "ROUND_ROBIN" or "HYBRID" && (tournament.GroupCount ?? 1) > MaxGroups)
-            return Result.Failure($"Tối đa {MaxGroups} bảng (đặt tên A–Z), giải đang đặt {tournament.GroupCount} bảng. Hãy giảm số bảng ở trang Sửa thông tin giải.");
+            return $"Tối đa {MaxGroups} bảng (đặt tên A–Z), giải đang đặt {tournament.GroupCount} bảng. Hãy giảm số bảng ở trang Sửa thông tin giải.";
+        return null;
+    }
 
-        // Xác định thứ tự hạt giống theo phương thức đã chọn.
-        List<int> seedOrder;
-        int? randomSeed = null;
+    // Thứ tự hạt giống (phần tử 0 = hạt giống 1) theo phương thức BTC chọn. Đổi request.SeedingMethod về đúng giá trị
+    // được lưu ở BracketNode (CHECK chỉ có BY_RANKING / RANDOM_DRAW / MANUAL).
+    private static (List<int>? Order, int? RandomSeed, string? Error) ChooseSeedOrder(GenerateBracketRequest request, IReadOnlyList<SeedingTeamDto> approved)
+    {
         switch (request.SeedingMethod)
         {
             // Góp ý 30/11: theo Elo — hạt giống 1 là đội Elo cao nhất; cây chuẩn (1 gặp 8, 4 gặp 5…) nên đội mạnh gặp nhau muộn.
             case "BY_ELO":
-                seedOrder = approved.OrderByDescending(t => t.Elo).ThenBy(t => t.SeedRank).Select(t => t.TeamId).ToList();
-                request.SeedingMethod = "BY_RANKING";   // giá trị lưu xuống BracketNode (CHECK chỉ có 3 giá trị)
-                break;
+                request.SeedingMethod = "BY_RANKING";
+                return (approved.OrderByDescending(t => t.Elo).ThenBy(t => t.SeedRank).Select(t => t.TeamId).ToList(), null, null);
             // "Bốc thăm ngẫu nhiên" (góp ý 30/11, gộp 04/12 — không tách lựa chọn riêng): ngẫu nhiên TRONG từng bậc Elo
             // (Kim cương, Bạch kim, Vàng, Bạc), rồi xếp bậc cao làm hạt giống trên. Với cây chuẩn: vòng đầu Kim cương gặp Bạc,
             // Bạch kim gặp Vàng; hai đội Kim cương chỉ gặp nhau từ bán kết. Vòng bảng chia "rắn bò" nên mỗi bảng có đủ các bậc.
             // Chưa đội nào có trận đã tính Elo (mọi đội 1000) thì đúng là bốc thăm ngẫu nhiên hoàn toàn.
             case "TIER_DRAW":
             case "RANDOM_DRAW":
-                randomSeed = Environment.TickCount;
-                var tierRng = new Random(randomSeed.Value);
-                seedOrder = approved.GroupBy(t => t.Tier).OrderBy(g => g.Key)
-                    .SelectMany(g => g.OrderBy(_ => tierRng.Next())).Select(t => t.TeamId).ToList();
+                var randomSeed = Environment.TickCount;
+                var rng = new Random(randomSeed);
                 request.SeedingMethod = "RANDOM_DRAW";
-                break;
+                return (approved.GroupBy(t => t.Tier).OrderBy(g => g.Key)
+                    .SelectMany(g => g.OrderBy(_ => rng.Next())).Select(t => t.TeamId).ToList(), randomSeed, null);
             case "MANUAL":
                 var approvedIds = approved.Select(t => t.TeamId).ToHashSet();
                 if (request.ManualOrder is null || request.ManualOrder.Count != approved.Count || !request.ManualOrder.All(approvedIds.Contains))
-                    return Result.Failure("Thứ tự thủ công không hợp lệ — phải đủ và đúng danh sách đội đã duyệt.");
-                seedOrder = request.ManualOrder;
-                break;
+                    return (null, null, "Thứ tự thủ công không hợp lệ — phải đủ và đúng danh sách đội đã duyệt.");
+                return (request.ManualOrder, null, null);
             default: // BY_RANKING — theo thứ tự duyệt đơn
-                seedOrder = approved.Select(t => t.TeamId).ToList();
-                break;
+                return (approved.Select(t => t.TeamId).ToList(), null, null);
         }
+    }
 
-        // Idempotent: xóa cây cũ trước khi dựng lại — phải xóa các bảng phụ thuộc Match trước
-        // (MatchReport, Dispute, Livestream, MatchChatMessage, MatchGame, MatchRequest, Penalty, MatchPickBan).
-        // Bọc trong 1 transaction: lỗi giữa chừng (vd sinh cây mới thất bại) phải rollback lại
-        // cây CŨ, không để lại trạng thái dở dang (đã xóa cũ nhưng chưa có cây mới).
-        await using var transaction = await _uow.BeginTransactionAsync(IsolationLevel.ReadCommitted);
-
+    // Xóa cây cũ (sinh lại nhánh): các bảng trỏ tới Match phải xóa trước Match, Match trước BracketNode.
+    private async Task DeleteOldBracketAsync(int tournamentId)
+    {
         var oldMatches = await _uow.Repository<Match>().Query().Where(m => m.TournamentId == tournamentId).ToListAsync();
-        var oldMatchIds = oldMatches.Select(m => m.MatchId).ToList();
-        if (oldMatchIds.Count > 0)
+        var ids = oldMatches.Select(m => m.MatchId).ToList();
+        if (ids.Count > 0)
         {
-            foreach (var r in await _uow.Repository<MatchReport>().Query().Where(r => oldMatchIds.Contains(r.MatchId)).ToListAsync())
-                _uow.Repository<MatchReport>().Remove(r);
-            foreach (var d in await _uow.Repository<Dispute>().Query().Where(d => oldMatchIds.Contains(d.MatchId)).ToListAsync())
-                _uow.Repository<Dispute>().Remove(d);
-            foreach (var l in await _uow.Repository<Livestream>().Query().Where(l => l.MatchId.HasValue && oldMatchIds.Contains(l.MatchId.Value)).ToListAsync())
-                _uow.Repository<Livestream>().Remove(l);
-            foreach (var c in await _uow.Repository<MatchChatMessage>().Query().Where(c => oldMatchIds.Contains(c.MatchId)).ToListAsync())
-                _uow.Repository<MatchChatMessage>().Remove(c);
-            foreach (var g in await _uow.Repository<MatchGame>().Query().Where(g => oldMatchIds.Contains(g.MatchId)).ToListAsync())
-                _uow.Repository<MatchGame>().Remove(g);
-            foreach (var req in await _uow.Repository<MatchRequest>().Query().Where(req => oldMatchIds.Contains(req.MatchId)).ToListAsync())
-                _uow.Repository<MatchRequest>().Remove(req);
-            foreach (var p in await _uow.Repository<Penalty>().Query().Where(p => p.MatchId.HasValue && oldMatchIds.Contains(p.MatchId.Value)).ToListAsync())
-                _uow.Repository<Penalty>().Remove(p);
+            await RemoveAllAsync<MatchReport>(r => ids.Contains(r.MatchId));
+            await RemoveAllAsync<Dispute>(d => ids.Contains(d.MatchId));
+            await RemoveAllAsync<Livestream>(l => l.MatchId.HasValue && ids.Contains(l.MatchId.Value));
+            await RemoveAllAsync<MatchChatMessage>(c => ids.Contains(c.MatchId));
+            await RemoveAllAsync<MatchGame>(g => ids.Contains(g.MatchId));
+            await RemoveAllAsync<MatchRequest>(q => ids.Contains(q.MatchId));
+            await RemoveAllAsync<Penalty>(p => p.MatchId.HasValue && ids.Contains(p.MatchId.Value));
             // 14/12: cấm/chọn bản đồ (MatchPickBan, GRL-07) cũng trỏ tới Match — thiếu bước này thì sinh lại nhánh lỗi
             // FK_MatchPickBan_Match. Bảng mới có ở một số database (tự dò, xem PendingTables): chưa có bảng thì bỏ qua.
-            try
-            {
-                foreach (var pb in await _uow.Repository<MatchPickBan>().Query().Where(pb => oldMatchIds.Contains(pb.MatchId)).ToListAsync())
-                    _uow.Repository<MatchPickBan>().Remove(pb);
-            }
+            try { await RemoveAllAsync<MatchPickBan>(pb => ids.Contains(pb.MatchId)); }
             catch (System.Data.Common.DbException) { /* database chưa có bảng MatchPickBan */ }
             await _uow.SaveChangesAsync();
         }
         foreach (var m in oldMatches) _uow.Repository<Match>().Remove(m);
-        var oldNodes = await _uow.Repository<BracketNode>().Query().Where(n => n.TournamentId == tournamentId).ToListAsync();
-        foreach (var n in oldNodes) _uow.Repository<BracketNode>().Remove(n);
+        await RemoveAllAsync<BracketNode>(n => n.TournamentId == tournamentId);
         await _uow.SaveChangesAsync();
+    }
 
-        // HYBRID dùng chung bộ sinh vòng bảng với ROUND_ROBIN (đã chia theo Tournament.GroupCount) —
-        // vòng knockout sau vòng bảng do StageTransitionService (BRK-08) tạo riêng khi vòng bảng xong.
-        if (tournament.Format is "ROUND_ROBIN" or "HYBRID")
-            await GenerateRoundRobinAsync(tournament, seedOrder, request.SeedingMethod, randomSeed);
-        else if (DoubleElimination.IsDoubleElimination(tournament.Format))
-            await GenerateDoubleEliminationAsync(tournament, seedOrder, request.SeedingMethod, randomSeed);
-        else
-            await GenerateSingleEliminationAsync(tournament, seedOrder, request.SeedingMethod, randomSeed);
-
-        await transaction.CommitAsync();
-        return Result.Success("Đã sinh nhánh đấu thành công.");
+    private async Task RemoveAllAsync<T>(System.Linq.Expressions.Expression<Func<T, bool>> where) where T : class
+    {
+        foreach (var row in await _uow.Repository<T>().Query().Where(where).ToListAsync()) _uow.Repository<T>().Remove(row);
     }
 
     // ===== BRK-04: thuật toán Single Elimination (có byes) =====

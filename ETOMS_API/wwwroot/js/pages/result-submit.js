@@ -1,12 +1,12 @@
+// Trang báo cáo tỉ số mù (/result/submit.html?matchId=) — luồng 6 bước 1 (RES-01 / UC-27): đội trưởng chọn đội thắng
+// từng ván + đính kèm minh chứng. Hai báo cáo khớp nhau thì trận tự xác nhận, lệch thì chuyển tranh chấp (máy chủ quyết định).
 (function () {
     var matchId = null;
 
     // RES-03 (UC-29): hạn nộp công bố cùng lịch trận; quá hạn thì trận chuyển tranh chấp.
     function deadlineNote(iso) {
-        if (!iso) return '';
-        var d = new Date(/Z$|[+-]\d\d:\d\d$/.test(iso) ? iso : iso + 'Z');
-        if (isNaN(d.getTime())) return '';
-        var text = d.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' });
+        var text = Ui.fmtDateTime(iso);
+        if (!text) return '';
         return '<div class="pending-banner">Hạn nộp báo cáo: <b>' + Ui.escapeHtml(text) + '</b>. Quá hạn mà chưa đủ hai báo cáo, trận sẽ chuyển cho Trọng tài phân xử.</div>';
     }
 
@@ -111,12 +111,16 @@
             fd.append('OpponentScore', t.opp);
             fd.append('GameWinners', t.winners.join(','));
             Array.from(form.querySelector('[name="evidenceFiles"]').files).forEach(function (f) { fd.append('evidenceFiles', f); });
+            // Tải minh chứng có thể mất vài giây: khóa nút để không gửi hai lần (lần hai sẽ báo "Đội của bạn đã nộp báo cáo").
+            var btn = form.querySelector('[type="submit"]');
+            btn.disabled = true;
             try {
                 var res = await Api.postForm('/api/matches/' + matchId + '/result/submission', fd);
                 // 19/12: báo cáo lệch nhau → trận chuyển sang tranh chấp: báo bằng màu đỏ, không dùng màu xanh "thành công".
                 Ui.setFlash(res.message, /chưa khớp|tranh chấp/i.test(res.message || '') ? 'danger' : 'success');
                 location.href = '/result/evidence.html?matchId=' + matchId;
             } catch (err) {
+                btn.disabled = false;
                 Ui.applyFieldErrors(form, err.fieldErrors);
                 Ui.showAlert(flash, 'danger', err.message);
             }

@@ -1,8 +1,13 @@
-// STUB TẠM thay module MAT (Vũ Đức Hải: MAT-01/04/05/06/07, Nguyễn Quang Anh: MAT-08..12) —
-// chỉ đủ để demo luồng vào trận, không phải bài làm cá nhân của hai bạn.
+// Trang trận đấu (/match/detail.html?id=) — luồng 5 "Ngày thi đấu", và là cửa vào luồng 6 (báo cáo tỉ số, tranh chấp).
+// Mỗi người chỉ thấy phần của mình (máy chủ trả canManage / myCaptainTeamId, trang chỉ ẩn/hiện theo đó):
+//  - khách: bảng tỉ số, kết quả trận;
+//  - đội trưởng: điểm danh, xem mã phòng, xin thay người, phòng chờ, xin bỏ cuộc;
+//  - trọng tài / Ban tổ chức: điểm danh hộ, nhập mã phòng, duyệt thay người, xử thắng trắng / đấu lại / hủy / tước quyền.
+// Bố cục file: 1. trạng thái & tải dữ liệu   2. vẽ từng khối   3. thao tác (một bộ nghe chung trên #match-root)   4. khởi động.
 (function () {
+    // ===== 1. Trạng thái & tải dữ liệu =====
     var matchId = null;
-    var me = null;
+    var detail = null;          // dữ liệu trận vừa vẽ (thao tác cần mã đội của người xem)
     var root, flash;
 
     var STATUS_LABEL = {
@@ -10,13 +15,19 @@
         WAITING_REPORT: 'Chờ báo cáo tỉ số', DISPUTED: 'Đang tranh chấp',
         VERIFIED: 'Đã xác nhận', WALKOVER: 'Thắng trắng / Xử thua', CANCELLED: 'Đã hủy'
     };
-
     function statusLabel(s) { return STATUS_LABEL[s] || s; }
+
+    var esc = function (s) { return Ui.escapeHtml(s == null ? '' : String(s)); };
+    function api(path) { return '/api/matches/' + matchId + '/ops' + (path || ''); }
+    // Giờ có thứ trong tuần cho bảng tỉ số / hạn báo cáo; giờ ngắn cho cửa sổ điểm danh. API trả giờ UTC không có Z.
+    function fmtFull(iso) { var t = Ui.parseUtc(iso); return t ? t.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' }) : ''; }
+    function hm(d) { return d.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }); }
 
     // Vẽ lại trang mà không mất chữ người dùng đang gõ: nhớ các ô đã sửa (khóa = id hoặc name), ô đang chọn và con trỏ,
     // vẽ lại xong thì trả về đúng chỗ. Ô không sửa gì thì lấy giá trị mới từ máy chủ.
     async function keepInputs(fn) {
         function keyOf(el) { return el.id ? '#' + el.id : (el.name ? '@' + el.name : null); }
+        function find(k) { return root.querySelector(k.charAt(0) === '#' ? k : '[name="' + k.slice(1) + '"]'); }
         var saved = {}, focusKey = null, selStart = null, selEnd = null;
         root.querySelectorAll('input, textarea, select').forEach(function (el) {
             var k = keyOf(el);
@@ -33,28 +44,47 @@
         }
         await fn();
         Object.keys(saved).forEach(function (k) {
-            var el = root.querySelector(k.charAt(0) === '#' ? k : '[name="' + k.slice(1) + '"]');
+            var el = find(k);
             if (!el) return;
             if (el.type === 'checkbox' || el.type === 'radio') el.checked = saved[k].checked; else el.value = saved[k].value;
         });
-        if (focusKey) {
-            var f = root.querySelector(focusKey.charAt(0) === '#' ? focusKey : '[name="' + focusKey.slice(1) + '"]');
-            if (f) {
-                try { f.focus({ preventScroll: true }); } catch (e) { f.focus(); }
-                try { if (selStart != null) f.setSelectionRange(selStart, selEnd); } catch (e) { }
-            }
+        var f = focusKey && find(focusKey);
+        if (f) {
+            try { f.focus({ preventScroll: true }); } catch (e) { f.focus(); }
+            try { if (selStart != null) f.setSelectionRange(selStart, selEnd); } catch (e) { }
         }
     }
 
+    // 22/12: trước đây MỌI lỗi khi tải (mất kết nối máy chủ / cơ sở dữ liệu, 503…) đều vẽ "Không tìm thấy trận đấu",
+    // và trang tự tải lại theo thời gian thực nên báo liên tục dù trận vẫn còn. Nay chỉ báo không tìm thấy khi máy chủ
+    // trả 404; lỗi khác thì giữ nguyên trang đang có, hiện cảnh báo và tự thử lại sau 10 giây.
+    var loaded = false, retryTimer = null, offlineShown = false;
     async function load() {
-        var detail;
-        try { detail = await Api.get('/api/matches/' + matchId + '/ops'); }
-        catch (e) { root.innerHTML = '<div class="card-etoms"><div class="empty"><h3>Không tìm thấy trận đấu</h3></div></div>'; return; }
-        render(detail);
+        var d;
+        try { d = await Api.get(api()); }
+        catch (e) {
+            if (e && e.status === 404) {
+                root.innerHTML = '<div class="card-etoms"><div class="empty"><h3>Không tìm thấy trận đấu</h3></div></div>';
+                return;
+            }
+            var msg = (e && e.message) || 'Không kết nối được máy chủ. Vui lòng thử lại.';
+            if (!loaded) {
+                root.innerHTML = '<div class="card-etoms"><div class="empty"><h3>Chưa tải được trận đấu</h3><p>'
+                    + Ui.escapeHtml(msg) + ' Trang sẽ tự tải lại.</p></div></div>';
+            } else {
+                Ui.showAlert(flash, 'warning', msg + ' Thông tin trận đang hiển thị có thể chưa mới nhất, trang sẽ tự tải lại.');
+            }
+            offlineShown = true;
+            if (!retryTimer) retryTimer = setTimeout(function () { retryTimer = null; keepInputs(load); }, 10000);
+            return;
+        }
+        if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+        if (offlineShown) { offlineShown = false; if (flash) flash.innerHTML = ''; }
+        loaded = true;
+        render(d);
     }
 
-    var esc = function (s) { return Ui.escapeHtml(s == null ? '' : String(s)); };
-    function fmtFull(iso) { var t = utc(iso); return t ? t.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' }) : ''; }
+    // ===== 2. Vẽ từng khối =====
 
     // Phần đầu trang: bảng tỉ số hai đội (logo, tên, điểm danh), tỉ số chính thức hoặc giờ thi đấu ở giữa.
     function heroHtml(d) {
@@ -101,8 +131,7 @@
         var both = d.teamAId && d.teamBId;
         var stage = !both ? 0
             : d.status === 'PENDING' ? (d.scheduledAt ? 1 : 0)
-            : d.status === 'READY' ? 2
-            : d.status === 'LIVE' ? 2
+            : d.status === 'READY' || d.status === 'LIVE' ? 2
             : d.status === 'WAITING_REPORT' || d.status === 'DISPUTED' ? 3 : 4;
         var steps = ['Xếp lịch', 'Điểm danh', 'Thi đấu', 'Xác nhận kết quả'];
         return '<ol class="mh-steps">' + steps.map(function (s, i) {
@@ -186,125 +215,16 @@
             (actions ? '<div class="btn-row mt-2">' + actions + '</div>' : '') + '</div></div></section>';
     }
 
-    function render(d) {
-        // Trận đã xong / đã hủy thì ẩn các thao tác chỉ dùng khi trận còn diễn ra (thay người, bỏ cuộc, xử thắng trắng...).
-        var bothTeams = !!(d.teamAId && d.teamBId);
-        // Chưa đủ hai đội (chờ đội thắng trận trước) thì chưa có gì để thay người / bỏ cuộc / nhập phòng.
-        var playable = bothTeams && ['PENDING', 'READY', 'LIVE'].indexOf(d.status) >= 0;
-        var closed = ['VERIFIED', 'WALKOVER', 'CANCELLED'].indexOf(d.status) >= 0;
-        document.title = d.teamAName + ' vs ' + d.teamBName + ' · ETOMS';
-        var html = '<div class="page-head">' + heroHtml(d) + '</div>';
-
-        html += resultCardHtml(d);
-
-        // Điểm danh: trạng thái từng đội đã ở bảng tỉ số; khối này chỉ cho đội trưởng / trọng tài khi còn điểm danh được.
-        var checkIn = checkInWindowHtml(d);
-        var manual = d.canManage && playable && (!d.teamACheckedIn || !d.teamBCheckedIn)
-            ? '<div class="btn-row">' +
-              (d.teamACheckedIn ? '' : '<button class="btn btn-ghost" data-act="checkin" data-side="A">Điểm danh hộ ' + esc(d.teamAName) + '</button>') +
-              (d.teamBCheckedIn ? '' : '<button class="btn btn-ghost" data-act="checkin" data-side="B">Điểm danh hộ ' + esc(d.teamBName) + '</button>') + '</div>'
-            : '';
-        if ((d.myCaptainTeamId || d.canManage) && (checkIn || manual)) {
-            html += '<div class="card-etoms" style="margin-bottom:18px"><div class="body"><h3>Điểm danh</h3>' + checkIn + manual + '</div></div>';
-        }
-
-        if ((d.canManage || d.myCaptainTeamId) && bothTeams && !(closed && !d.roomCode)) {
-            html += '<div class="card-etoms" style="margin-bottom:18px"><div class="body"><h3>Phòng đấu</h3>';
-            if (d.roomCode) {
-                // Đội trưởng chỉ xem và sao chép; chỉ trọng tài / Ban tổ chức sửa được (form bên dưới).
-                html += '<div class="room-info">' +
-                    '<div class="room-field"><span class="room-label">Mã phòng</span><b class="room-value">' + esc(d.roomCode) + '</b>' +
-                    '<button type="button" class="btn btn-ghost btn-sm" data-copy="' + esc(d.roomCode) + '">Sao chép</button></div>' +
-                    (d.roomPassword ? '<div class="room-field"><span class="room-label">Mật khẩu</span><b class="room-value">' + esc(d.roomPassword) + '</b>' +
-                        '<button type="button" class="btn btn-ghost btn-sm" data-copy="' + esc(d.roomPassword) + '">Sao chép</button></div>' : '') +
-                    '</div>';
-            } else {
-                html += '<p class="muted">' + (d.canSetRoom ? 'Chưa có thông tin phòng. Nhập mã phòng để hai đội vào đấu.' : 'Chưa có thông tin phòng. Trọng tài hoặc Ban tổ chức sẽ cập nhật mã phòng trước giờ thi đấu.') + '</p>';
-            }
-            if (d.canSetRoom) {
-                // Chỉ trọng tài / Ban tổ chức nhập và sửa mã phòng; hai đội trưởng xem và sao chép.
-                html += '<form id="roomForm" class="btn-row" style="align-items:flex-start" novalidate>' +
-                    '<div><label>Mã phòng</label><input class="input" name="roomCode" maxlength="100" value="' + Ui.escapeHtml(d.roomCode || '') + '">' +
-                    '<span class="field-error" data-field-error="RoomCode"></span></div>' +
-                    '<div><label>Mật khẩu (tuỳ chọn)</label><input class="input" name="roomPassword" maxlength="100" value="' + Ui.escapeHtml(d.roomPassword || '') + '">' +
-                    '<span class="field-error" data-field-error="RoomPassword"></span></div>' +
-                    '<button class="btn btn-primary" type="submit" style="margin-top:26px">Lưu</button></form>';
-            }
-            html += '</div></div>';
-        }
-
-        if (d.myCaptainTeamId && playable) {
-            // Chọn theo tên thành viên đội mình (không bắt đội trưởng nhớ mã tài khoản).
-            var members = d.myTeamMembers || [];
-            var slotLabel = function (s) { return s === 'STARTER' ? 'chính thức' : s === 'SUBSTITUTE' ? 'dự bị' : s; };
-            var opts = function (preferSlot) {
-                return '<option value="">— Chọn thành viên —</option>' + members.map(function (m) {
-                    return '<option value="' + m.accountId + '"' + (m.slot === preferSlot ? '' : ' class="text-muted"') + '>' +
-                        Ui.escapeHtml(m.fullName) + ' (' + slotLabel(m.slot) + ')</option>';
-                }).join('');
-            };
-            var hasSub = members.some(function (m) { return m.slot === 'SUBSTITUTE'; });
-            html += '<div class="card-etoms" style="margin-bottom:18px"><div class="body"><h3>Xin thay người</h3>' +
-                '<p class="muted">Trọng tài hoặc Ban tổ chức sẽ duyệt yêu cầu trước khi người vào được thi đấu.</p>' +
-                (hasSub ? '' : '<p class="field-hint">Đội chưa có thành viên dự bị; vẫn có thể đổi giữa các thành viên chính thức.</p>') +
-                '<form id="subForm" class="btn-row" style="align-items:flex-end" novalidate>' +
-                '<div><label>Người ra</label><select class="input" name="outAccountId" required>' + opts('STARTER') + '</select>' +
-                '<span class="field-error" data-field-error="OutAccountId"></span></div>' +
-                '<div><label>Người vào</label><select class="input" name="inAccountId" required>' + opts('SUBSTITUTE') + '</select>' +
-                '<span class="field-error" data-field-error="InAccountId"></span></div>' +
-                '<div style="flex:1 1 240px"><label>Lý do</label><input class="input" name="reason" minlength="5" maxlength="500" required placeholder="Ví dụ: tuyển thủ bị ốm">' +
-                '<span class="field-error" data-field-error="Reason"></span></div>' +
-                '<button class="btn btn-primary" type="submit">Gửi yêu cầu</button></form></div></div>';
-        }
-
-        if (d.canManage) {
-            html += '<div class="card-etoms" style="margin-bottom:18px"><div class="body" id="subList"><h3>Yêu cầu thay người</h3><p class="muted">Đang tải...</p></div></div>';
-        }
-
-        if ((d.canManage || d.myCaptainTeamId) && bothTeams) {
-            // Phòng chờ (MAT-07 / UC-25) do match-lobby.js vẽ và tự làm mới.
-            html += '<div class="card-etoms" style="margin-bottom:18px"><div class="body" id="lobby-box"></div></div>';
-        }
-
-        if (d.canManage) {
-            html += '<div class="card-etoms"><div class="body"><h3>Công cụ trọng tài &amp; Ban tổ chức</h3><div class="btn-row md-tools">' +
-            ((closed && !d.awaitingDecision) || !bothTeams ? '' :
-                '<button class="btn btn-ghost" data-act="walkover" data-winner="' + d.teamAId + '">Thắng trắng cho ' + Ui.escapeHtml(d.teamAName) + '</button>' +
-                '<button class="btn btn-ghost" data-act="walkover" data-winner="' + d.teamBId + '">Thắng trắng cho ' + Ui.escapeHtml(d.teamBName) + '</button>' +
-                '<button class="btn btn-ghost" data-act="rematch">Hủy &amp; đấu lại</button>' +
-                '<button class="btn btn-ghost btn-danger-text" data-act="cancel-match">Hủy trận (xử thua cả hai đội)</button>' +
-                '<button class="btn btn-ghost" data-act="disqualify" data-team="' + d.teamAId + '">Tước quyền ' + Ui.escapeHtml(d.teamAName) + '</button>' +
-                '<button class="btn btn-ghost" data-act="disqualify" data-team="' + d.teamBId + '">Tước quyền ' + Ui.escapeHtml(d.teamBName) + '</button>') +
-                // UC-34: trọng tài / BTC cấp thẻ phạt cho đội của trận ở trang Kỷ luật của giải.
-                '<a class="btn btn-ghost" href="/tournament/discipline.html?id=' + d.tournamentId + '">Cấp thẻ phạt</a>' +
-                '</div></div></div>';
-        }
-
-        if (d.myCaptainTeamId && playable) {
-            html += '<div class="card-etoms" style="margin-top:18px"><div class="body"><h3>Đội tôi bỏ cuộc</h3>' +
-                '<button class="btn btn-ghost" data-act="forfeit" data-team="' + d.myCaptainTeamId + '">Xin bỏ cuộc trận này</button></div></div>';
-        }
-
-        root.innerHTML = html;
-        // Tiêu đề trận đặt trên khối Trực tiếp (UC-45/46, match-live.js); phần còn lại ở dưới.
-        var headSlot = document.getElementById('match-head');
-        var head = root.querySelector('.page-head');
-        // Khối kết quả ngay dưới bảng tỉ số, trên khối tỉ số trực tiếp.
-        var result = root.querySelector('.match-result');
-        if (headSlot && head) headSlot.replaceChildren.apply(headSlot, result ? [head, result] : [head]);
-        wireActions(d);
-        if (d.canManage) loadSubRequests();
-        var lobbyBox = document.getElementById('lobby-box');
-        if (lobbyBox && window.MatchLobby) window.MatchLobby.mount(matchId, lobbyBox);
+    // Một thẻ nội dung. style: null = cách thẻ dưới 18px (mặc định), '' = không thêm style.
+    function card(title, body, style, bodyId) {
+        var s = style == null ? 'margin-bottom:18px' : style;
+        return '<div class="card-etoms"' + (s ? ' style="' + s + '"' : '') + '><div class="body"' + (bodyId ? ' id="' + bodyId + '"' : '') + '>' +
+            (title ? '<h3>' + title + '</h3>' : '') + body + '</div></div>';
     }
-
-    function utc(iso) { return iso ? new Date(/Z$|[+-]\d\d:\d\d$/.test(iso) ? iso : iso + 'Z') : null; }
-    function hm(d) { return d.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }); }
 
     // MAT-02 / UC-21: cửa sổ điểm danh mở 30 phút trước giờ thi đấu, đóng đúng giờ thi đấu (BR-MATCH-01).
     function checkInWindowHtml(d) {
-        var open = utc(d.checkInOpenAt), kick = utc(d.scheduledAt), now = new Date();
-        if (!d.teamAId || !d.teamBId || (d.status !== 'PENDING' && d.status !== 'READY')) return '';
+        var open = Ui.parseUtc(d.checkInOpenAt), kick = Ui.parseUtc(d.scheduledAt), now = new Date();
         if (!open || !kick) {
             // Trận chưa xếp giờ (giải tự hẹn giờ): đội trưởng điểm danh khi đội đã sẵn sàng.
             var free = d.myCaptainTeamId && !d.myTeamCheckedIn ? '<button class="btn btn-primary" data-act="self-checkin">Điểm danh đội tôi</button>' : '';
@@ -323,169 +243,301 @@
         return '<p class="hint mb-2">' + Ui.escapeHtml(state) + '</p>' + (btn ? '<div class="btn-row mb-2">' + btn + '</div>' : '');
     }
 
-    async function withReason(label, cb) {
-        var reason = await window.etomsPrompt(label, {
-            title: 'Nhập lý do', placeholder: 'Lý do sẽ được ghi vào nhật ký trận đấu',
-            required: true, minLength: 5, maxLength: 500
-        });
-        if (reason === null) return;
-        cb(reason);
+    // Khối Điểm danh: trạng thái từng đội đã ở bảng tỉ số; khối này chỉ cho đội trưởng / trọng tài khi trận còn chờ điểm danh.
+    // (Máy chủ chỉ nhận điểm danh khi trận Chờ điểm danh / Sẵn sàng và đủ hai đội — trước 23/12 nút "Điểm danh hộ" còn hiện cả
+    // lúc trận Đang diễn ra, bấm vào chỉ nhận câu lỗi.)
+    function checkInCardHtml(d, v) {
+        if (!v.checkInOpen || !(d.myCaptainTeamId || d.canManage)) return '';
+        var manual = d.canManage && (!d.teamACheckedIn || !d.teamBCheckedIn)
+            ? '<div class="btn-row">' +
+              (d.teamACheckedIn ? '' : '<button class="btn btn-ghost" data-act="checkin" data-side="A">Điểm danh hộ ' + esc(d.teamAName) + '</button>') +
+              (d.teamBCheckedIn ? '' : '<button class="btn btn-ghost" data-act="checkin" data-side="B">Điểm danh hộ ' + esc(d.teamBName) + '</button>') + '</div>'
+            : '';
+        return card('Điểm danh', checkInWindowHtml(d) + manual);
     }
 
-    function wireActions(d) {
-        var selfBtn = root.querySelector('[data-act="self-checkin"]');
-        if (selfBtn) selfBtn.addEventListener('click', async function () {
-            selfBtn.disabled = true;
-            await call(Api.post('/api/matches/' + matchId + '/ops/self-checkin', {}));
-        });
-
-        root.querySelectorAll('[data-act="checkin"]').forEach(function (btn) {
-            btn.addEventListener('click', function () {
-                withReason('Lý do điểm danh thủ công:', async function (reason) {
-                    await call(Api.post('/api/matches/' + matchId + '/ops/checkin', { teamSide: btn.dataset.side, reason: reason }));
-                });
-            });
-        });
-
-        root.querySelectorAll('[data-act="walkover"]').forEach(function (btn) {
-            btn.addEventListener('click', async function () {
-                var ok = await etomsConfirm('Xác nhận xử thắng trắng cho đội này?');
-                if (!ok) return;
-                withReason('Lý do xử thắng trắng:', async function (reason) {
-                    await call(Api.post('/api/matches/' + matchId + '/ops/walkover', { winnerTeamId: parseInt(btn.dataset.winner, 10), reason: reason }));
-                });
-            });
-        });
-
-        var rematchBtn = root.querySelector('[data-act="rematch"]');
-        if (rematchBtn) rematchBtn.addEventListener('click', async function () {
-            // UC-26 bước 3 / A2: cho Ban tổ chức thấy trước các trận đã đánh phía sau cũng sẽ bị hủy kết quả.
-            var impact = [];
-            try { impact = (await Api.get('/api/matches/' + matchId + '/ops/rematch-preview')).data || []; } catch (e) { impact = []; }
-            var msg = 'Hủy kết quả hiện tại và đấu lại từ đầu?';
-            if (impact.length) msg += ' Các trận đã đánh phía sau cũng sẽ bị hủy kết quả và đấu lại: ' +
-                impact.map(function (x) { return '#' + x.matchId + ' ' + x.label + ' (' + x.status + ')'; }).join('; ') + '.';
-            var ok = await etomsConfirm(msg);
-            if (!ok) return;
-            withReason('Lý do đấu lại:', async function (reason) {
-                await call(Api.post('/api/matches/' + matchId + '/ops/rematch', { reason: reason }));
-            });
-        });
-
-        var cancelBtn = root.querySelector('[data-act="cancel-match"]');
-        if (cancelBtn) cancelBtn.addEventListener('click', async function () {
-            var ok = await etomsConfirm('Hủy trận và xử thua cả hai đội? Không đội nào đi tiếp từ trận này: ở vòng loại trực tiếp, đối thủ ở trận sau được xử thắng trắng; ở vòng bảng, mỗi đội tính một trận thua. Thao tác này không hoàn tác được (muốn đánh lại thì dùng "Hủy & đấu lại").');
-            if (!ok) return;
-            withReason('Lý do hủy trận:', async function (reason) {
-                await call(Api.post('/api/matches/' + matchId + '/ops/cancel', { reason: reason }));
-            });
-        });
-
-        root.querySelectorAll('[data-copy]').forEach(function (btn) {
-            btn.addEventListener('click', async function () {
-                var text = btn.getAttribute('data-copy');
-                try { await navigator.clipboard.writeText(text); }
-                catch (e) { var ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (x) { } ta.remove(); }
-                var old = btn.textContent; btn.textContent = 'Đã sao chép'; setTimeout(function () { btn.textContent = old; }, 1500);
-            });
-        });
-
-        root.querySelectorAll('[data-act="disqualify"]').forEach(function (btn) {
-            btn.addEventListener('click', async function () {
-                var ok = await etomsConfirm('Xác nhận tước quyền thi đấu của đội này? Đội rời giải và mọi trận còn lại của đội được xử thắng trắng cho đối thủ.');
-                if (!ok) return;
-                withReason('Lý do tước quyền thi đấu:', async function (reason) {
-                    await call(Api.post('/api/matches/' + matchId + '/ops/disqualify', { teamId: parseInt(btn.dataset.team, 10), reason: reason }));
-                });
-            });
-        });
-
-        var forfeitBtn = root.querySelector('[data-act="forfeit"]');
-        if (forfeitBtn) forfeitBtn.addEventListener('click', async function () {
-            var ok = await etomsConfirm('Xác nhận đội bạn xin bỏ cuộc trận này?');
-            if (!ok) return;
-            withReason('Lý do bỏ cuộc:', async function (reason) {
-                await call(Api.post('/api/matches/' + matchId + '/ops/forfeit', { teamId: parseInt(forfeitBtn.dataset.team, 10), reason: reason }));
-            });
-        });
-
-        var roomForm = root.querySelector('#roomForm');
-        if (roomForm) roomForm.addEventListener('submit', async function (e) {
-            e.preventDefault();
-            Ui.clearFieldErrors(roomForm);
-            var fd = new FormData(roomForm);
-            var code = String(fd.get('roomCode') || '').trim(), pw = String(fd.get('roomPassword') || '').trim();
-            var errs = {};
-            if (!code) errs.RoomCode = 'Vui lòng nhập mã phòng.';
-            else if (code.length > 100) errs.RoomCode = 'Mã phòng tối đa 100 ký tự.';
-            if (pw.length > 100) errs.RoomPassword = 'Mật khẩu phòng tối đa 100 ký tự.';
-            if (Object.keys(errs).length) { Ui.applyFieldErrors(roomForm, errs); return; }
-            try {
-                var res = await Api.put('/api/matches/' + matchId + '/ops/room', { roomCode: code, roomPassword: pw || null });
-                Ui.showAlert(flash, 'success', res.message);
-                load();
-            } catch (err) {
-                Ui.applyFieldErrors(roomForm, err.fieldErrors);
-                Ui.showAlert(flash, 'danger', err.message);
-            }
-        });
-
-        var subForm = root.querySelector('#subForm');
-        if (subForm) subForm.addEventListener('submit', async function (e) {
-            e.preventDefault();
-            var fd = new FormData(subForm);
-            if (!fd.get('outAccountId') || !fd.get('inAccountId') || !String(fd.get('reason') || '').trim()) {
-                Ui.showAlert(flash, 'danger', 'Chọn người ra, người vào và ghi lý do thay người.');
-                return;
-            }
-            await call(Api.post('/api/matches/' + matchId + '/ops/substitute-requests', {
-                teamId: d.myCaptainTeamId,
-                outAccountId: parseInt(fd.get('outAccountId'), 10),
-                inAccountId: parseInt(fd.get('inAccountId'), 10),
-                reason: fd.get('reason')
-            }));
-        });
-
+    // Phòng đấu: đội trưởng xem và sao chép; chỉ trọng tài / Ban tổ chức nhập và sửa (góp ý 25/11).
+    function roomCardHtml(d, v) {
+        if (!(d.canManage || d.myCaptainTeamId) || !v.bothTeams || (v.closed && !d.roomCode)) return '';
+        var html = '';
+        if (d.roomCode) {
+            html += '<div class="room-info">' +
+                '<div class="room-field"><span class="room-label">Mã phòng</span><b class="room-value">' + esc(d.roomCode) + '</b>' +
+                '<button type="button" class="btn btn-ghost btn-sm" data-copy="' + esc(d.roomCode) + '">Sao chép</button></div>' +
+                (d.roomPassword ? '<div class="room-field"><span class="room-label">Mật khẩu</span><b class="room-value">' + esc(d.roomPassword) + '</b>' +
+                    '<button type="button" class="btn btn-ghost btn-sm" data-copy="' + esc(d.roomPassword) + '">Sao chép</button></div>' : '') +
+                '</div>';
+        } else {
+            html += '<p class="muted">' + (d.canSetRoom ? 'Chưa có thông tin phòng. Nhập mã phòng để hai đội vào đấu.' : 'Chưa có thông tin phòng. Trọng tài hoặc Ban tổ chức sẽ cập nhật mã phòng trước giờ thi đấu.') + '</p>';
+        }
+        if (d.canSetRoom) {
+            html += '<form id="roomForm" class="btn-row" style="align-items:flex-start" novalidate>' +
+                '<div><label>Mã phòng</label><input class="input" name="roomCode" maxlength="100" value="' + esc(d.roomCode || '') + '">' +
+                '<span class="field-error" data-field-error="RoomCode"></span></div>' +
+                '<div><label>Mật khẩu (tuỳ chọn)</label><input class="input" name="roomPassword" maxlength="100" value="' + esc(d.roomPassword || '') + '">' +
+                '<span class="field-error" data-field-error="RoomPassword"></span></div>' +
+                '<button class="btn btn-primary" type="submit" style="margin-top:26px">Lưu</button></form>';
+        }
+        return card('Phòng đấu', html);
     }
 
-    async function call(promise) {
-        try {
-            var res = await promise;
-            Ui.showAlert(flash, 'success', res.message);
-            load();
-        } catch (err) { Ui.showAlert(flash, 'danger', err.message); }
+    // MAT-05: đội trưởng xin thay người — chọn theo tên thành viên đội mình (không bắt nhớ mã tài khoản).
+    function substituteFormHtml(d, v) {
+        if (!d.myCaptainTeamId || !v.playable) return '';
+        var members = d.myTeamMembers || [];
+        var slotLabel = function (s) { return s === 'STARTER' ? 'chính thức' : s === 'SUBSTITUTE' ? 'dự bị' : s; };
+        var opts = function (preferSlot) {
+            return '<option value="">— Chọn thành viên —</option>' + members.map(function (m) {
+                return '<option value="' + m.accountId + '"' + (m.slot === preferSlot ? '' : ' class="text-muted"') + '>' +
+                    esc(m.fullName) + ' (' + slotLabel(m.slot) + ')</option>';
+            }).join('');
+        };
+        var hasSub = members.some(function (m) { return m.slot === 'SUBSTITUTE'; });
+        return card('Xin thay người',
+            '<p class="muted">Trọng tài hoặc Ban tổ chức sẽ duyệt yêu cầu trước khi người vào được thi đấu.</p>' +
+            (hasSub ? '' : '<p class="field-hint">Đội chưa có thành viên dự bị; vẫn có thể đổi giữa các thành viên chính thức.</p>') +
+            '<form id="subForm" class="btn-row" style="align-items:flex-end" novalidate>' +
+            '<div><label>Người ra</label><select class="input" name="outAccountId" required>' + opts('STARTER') + '</select>' +
+            '<span class="field-error" data-field-error="OutAccountId"></span></div>' +
+            '<div><label>Người vào</label><select class="input" name="inAccountId" required>' + opts('SUBSTITUTE') + '</select>' +
+            '<span class="field-error" data-field-error="InAccountId"></span></div>' +
+            '<div style="flex:1 1 240px"><label>Lý do</label><input class="input" name="reason" minlength="5" maxlength="500" required placeholder="Ví dụ: tuyển thủ bị ốm">' +
+            '<span class="field-error" data-field-error="Reason"></span></div>' +
+            '<button class="btn btn-primary" type="submit">Gửi yêu cầu</button></form>');
     }
 
+    // Công cụ trọng tài & Ban tổ chức (MAT-09..11). Trận đã xong thì chỉ còn nút cấp thẻ phạt; kết quả bị hủy sau
+    // tranh chấp thì hiện lại để BTC xử tiếp (nhánh đang dừng ở trận này).
+    function toolsCardHtml(d, v) {
+        if (!d.canManage) return '';
+        var decide = (v.closed && !d.awaitingDecision) || !v.bothTeams ? '' :
+            '<button class="btn btn-ghost" data-act="walkover" data-winner="' + d.teamAId + '">Thắng trắng cho ' + esc(d.teamAName) + '</button>' +
+            '<button class="btn btn-ghost" data-act="walkover" data-winner="' + d.teamBId + '">Thắng trắng cho ' + esc(d.teamBName) + '</button>' +
+            '<button class="btn btn-ghost" data-act="rematch">Hủy &amp; đấu lại</button>' +
+            '<button class="btn btn-ghost btn-danger-text" data-act="cancel-match">Hủy trận (xử thua cả hai đội)</button>' +
+            '<button class="btn btn-ghost" data-act="disqualify" data-team="' + d.teamAId + '">Tước quyền ' + esc(d.teamAName) + '</button>' +
+            '<button class="btn btn-ghost" data-act="disqualify" data-team="' + d.teamBId + '">Tước quyền ' + esc(d.teamBName) + '</button>';
+        // UC-34: trọng tài / BTC cấp thẻ phạt cho đội của trận ở trang Kỷ luật của giải.
+        return card('Công cụ trọng tài &amp; Ban tổ chức', '<div class="btn-row md-tools">' + decide +
+            '<a class="btn btn-ghost" href="/tournament/discipline.html?id=' + d.tournamentId + '">Cấp thẻ phạt</a></div>', '');
+    }
+
+    function render(d) {
+        detail = d;
+        // v = các điều kiện dùng chung cho nhiều khối.
+        var v = {
+            bothTeams: !!(d.teamAId && d.teamBId),
+            closed: ['VERIFIED', 'WALKOVER', 'CANCELLED'].indexOf(d.status) >= 0
+        };
+        // Chưa đủ hai đội (chờ đội thắng trận trước) thì chưa có gì để điểm danh / thay người / bỏ cuộc.
+        v.checkInOpen = v.bothTeams && (d.status === 'PENDING' || d.status === 'READY');
+        v.playable = v.bothTeams && ['PENDING', 'READY', 'LIVE'].indexOf(d.status) >= 0;
+        document.title = d.teamAName + ' vs ' + d.teamBName + ' · ETOMS';
+
+        root.innerHTML = '<div class="page-head">' + heroHtml(d) + '</div>' +
+            resultCardHtml(d) +
+            checkInCardHtml(d, v) +
+            roomCardHtml(d, v) +
+            substituteFormHtml(d, v) +
+            (d.canManage ? card('Yêu cầu thay người', '<p class="muted">Đang tải...</p>', null, 'subList') : '') +
+            // Phòng chờ (MAT-07 / UC-25) do match-lobby.js vẽ và tự làm mới.
+            ((d.canManage || d.myCaptainTeamId) && v.bothTeams ? card('', '', null, 'lobby-box') : '') +
+            toolsCardHtml(d, v) +
+            (d.myCaptainTeamId && v.playable ? card('Đội tôi bỏ cuộc',
+                '<button class="btn btn-ghost" data-act="forfeit" data-team="' + d.myCaptainTeamId + '">Xin bỏ cuộc trận này</button>', 'margin-top:18px') : '');
+
+        // Bảng tỉ số + khối kết quả đặt trên khối Trực tiếp (UC-45/46, match-live.js); phần còn lại ở dưới.
+        var headSlot = document.getElementById('match-head');
+        var head = root.querySelector('.page-head');
+        var result = root.querySelector('.match-result');
+        if (headSlot && head) headSlot.replaceChildren.apply(headSlot, result ? [head, result] : [head]);
+        if (d.canManage) loadSubRequests();
+        var lobbyBox = document.getElementById('lobby-box');
+        if (lobbyBox && window.MatchLobby) window.MatchLobby.mount(matchId, lobbyBox);
+        redrawAtNextBoundary(d);
+    }
+
+    // Cửa sổ điểm danh mở / đóng theo GIỜ, không do ai lưu gì nên máy chủ không báo. Hẹn vẽ lại đúng lúc đó để nút
+    // "Điểm danh đội tôi" tự bật / tắt và khối kết quả đổi câu, không cần F5 (23/12: trước đây nút cứ mờ tới khi tải lại).
+    var boundaryTimer = null;
+    function redrawAtNextBoundary(d) {
+        clearTimeout(boundaryTimer);
+        if (d.status !== 'PENDING' && d.status !== 'READY') return;
+        var now = Date.now();
+        var next = [d.checkInOpenAt, d.scheduledAt]
+            .map(function (x) { var t = Ui.parseUtc(x); return t ? t.getTime() : NaN; })
+            .filter(function (t) { return t > now; })
+            .sort(function (a, b) { return a - b; })[0];
+        if (!next || next - now > 6 * 3600 * 1000) return;   // xa quá thì thôi (trang hiếm khi mở lâu vậy)
+        boundaryTimer = setTimeout(function () { keepInputs(load); }, next - now + 1000);
+    }
+
+    // Danh sách yêu cầu thay người cho trọng tài / BTC duyệt (MAT-06).
+    var SUB_STATUS = { APPROVED: ['Đã duyệt', 'badge-active'], REJECTED: ['Từ chối', 'badge-danger'], CANCELLED: ['Đã hủy', 'badge-done'] };
     async function loadSubRequests() {
         var box = document.getElementById('subList');
         if (!box) return;
         try {
             // 19/12: máy chủ trả { message, data: [...] } — trước đây đọc thẳng như mảng nên luôn hiện "Chưa có yêu cầu nào".
-            var res = await Api.get('/api/matches/' + matchId + '/ops/substitute-requests');
+            var res = await Api.get(api('/substitute-requests'));
             var list = Array.isArray(res) ? res : (res && Array.isArray(res.data) ? res.data : []);
-            var ST = { APPROVED: ['Đã duyệt', 'badge-active'], REJECTED: ['Từ chối', 'badge-danger'], CANCELLED: ['Đã hủy', 'badge-done'] };
             if (!list.length) { box.innerHTML = '<h3>Yêu cầu thay người</h3><p class="muted">Chưa có yêu cầu nào.</p>'; return; }
-            var rows = list.map(function (r) {
+            box.innerHTML = '<h3>Yêu cầu thay người</h3>' + list.map(function (r) {
+                var st = SUB_STATUS[r.status] || [r.status, 'badge-soft'];
                 var actions = r.status === 'PENDING'
-                    ? '<button class="btn btn-ghost" data-approve="' + r.matchRequestId + '">Duyệt</button>' +
-                      '<button class="btn btn-ghost" data-reject="' + r.matchRequestId + '">Từ chối</button>'
-                    : '<span class="badge ' + (ST[r.status] || [r.status, 'badge-soft'])[1] + '">' + Ui.escapeHtml((ST[r.status] || [r.status])[0]) + '</span>';
-                return '<p>' + Ui.escapeHtml(r.outName) + ' → ' + Ui.escapeHtml(r.inName) +
-                    ' (' + Ui.escapeHtml(r.reason) + ') ' + actions + '</p>';
+                    ? '<button class="btn btn-ghost" data-act="sub-approve" data-request="' + r.matchRequestId + '">Duyệt</button>' +
+                      '<button class="btn btn-ghost" data-act="sub-reject" data-request="' + r.matchRequestId + '">Từ chối</button>'
+                    : '<span class="badge ' + st[1] + '">' + esc(st[0]) + '</span>';
+                return '<p>' + esc(r.outName) + ' → ' + esc(r.inName) + ' (' + esc(r.reason) + ') ' + actions + '</p>';
             }).join('');
-            box.innerHTML = '<h3>Yêu cầu thay người</h3>' + rows;
-            box.querySelectorAll('[data-approve]').forEach(function (b) {
-                b.addEventListener('click', function () { decideSub(b.dataset.approve, true); });
-            });
-            box.querySelectorAll('[data-reject]').forEach(function (b) {
-                b.addEventListener('click', function () { decideSub(b.dataset.reject, false); });
-            });
         } catch (e) { box.innerHTML = '<h3>Yêu cầu thay người</h3><p class="muted">Không tải được.</p>'; }
     }
 
-    async function decideSub(requestId, approve) {
-        await call(Api.post('/api/matches/' + matchId + '/ops/substitute-requests/' + requestId + '/decide', { approve: approve }));
-        loadSubRequests();
+    // ===== 3. Thao tác =====
+
+    // Gửi một thao tác: khóa nút trong lúc chờ (khỏi bấm hai lần), xong thì báo và vẽ lại; lỗi thì báo và mở lại nút.
+    async function send(btn, request) {
+        if (btn) btn.disabled = true;
+        try {
+            var res = await request();
+            Ui.showAlert(flash, 'success', res.message);
+            await load();
+            return true;
+        } catch (err) {
+            Ui.showAlert(flash, 'danger', err.message);
+            if (btn && document.contains(btn)) btn.disabled = false;
+            return false;
+        }
+    }
+
+    // Hỏi lý do (bắt buộc 5–500 ký tự, ghi vào nhật ký trận). Bấm Hủy thì trả null.
+    function askReason(label) {
+        return window.etomsPrompt(label, {
+            title: 'Nhập lý do', placeholder: 'Lý do sẽ được ghi vào nhật ký trận đấu',
+            required: true, minLength: 5, maxLength: 500
+        });
+    }
+
+    // Thao tác cần hỏi lại rồi nhập lý do: confirmText = null thì bỏ bước hỏi lại.
+    async function confirmThenSend(btn, confirmText, reasonLabel, path, body) {
+        if (confirmText && !(await etomsConfirm(confirmText))) return;
+        var reason = await askReason(reasonLabel);
+        if (reason === null) return;
+        body.reason = reason;
+        await send(btn, function () { return Api.post(api(path), body); });
+    }
+
+    // UC-26 bước 3 / A2: cho Ban tổ chức thấy trước các trận đã đánh phía sau cũng sẽ bị hủy kết quả.
+    async function rematchConfirmText() {
+        var impact = [];
+        try { impact = (await Api.get(api('/rematch-preview'))).data || []; } catch (e) { impact = []; }
+        var msg = 'Hủy kết quả hiện tại và đấu lại từ đầu?';
+        if (impact.length) msg += ' Các trận đã đánh phía sau cũng sẽ bị hủy kết quả và đấu lại: ' +
+            impact.map(function (x) { return '#' + x.matchId + ' ' + x.label + ' (' + x.status + ')'; }).join('; ') + '.';
+        return msg;
+    }
+
+    // Mỗi nút data-act="…" một hàm. Các nút được vẽ lại sau mỗi lần tải nên chỉ gắn MỘT bộ nghe trên #match-root.
+    var ACTIONS = {
+        'self-checkin': function (btn) {
+            return send(btn, function () { return Api.post(api('/self-checkin'), {}); });
+        },
+        'checkin': function (btn) {
+            return confirmThenSend(btn, null, 'Lý do điểm danh thủ công:', '/checkin', { teamSide: btn.dataset.side });
+        },
+        'walkover': function (btn) {
+            return confirmThenSend(btn, 'Xác nhận xử thắng trắng cho đội này?', 'Lý do xử thắng trắng:', '/walkover',
+                { winnerTeamId: parseInt(btn.dataset.winner, 10) });
+        },
+        'rematch': async function (btn) {
+            return confirmThenSend(btn, await rematchConfirmText(), 'Lý do đấu lại:', '/rematch', {});
+        },
+        'cancel-match': function (btn) {
+            return confirmThenSend(btn, 'Hủy trận và xử thua cả hai đội? Không đội nào đi tiếp từ trận này: ở vòng loại trực tiếp, đối thủ ở trận sau được xử thắng trắng; ở vòng bảng, mỗi đội tính một trận thua. Thao tác này không hoàn tác được (muốn đánh lại thì dùng "Hủy & đấu lại").',
+                'Lý do hủy trận:', '/cancel', {});
+        },
+        'disqualify': function (btn) {
+            return confirmThenSend(btn, 'Xác nhận tước quyền thi đấu của đội này? Đội rời giải và mọi trận còn lại của đội được xử thắng trắng cho đối thủ.',
+                'Lý do tước quyền thi đấu:', '/disqualify', { teamId: parseInt(btn.dataset.team, 10) });
+        },
+        'forfeit': function (btn) {
+            return confirmThenSend(btn, 'Xác nhận đội bạn xin bỏ cuộc trận này?', 'Lý do bỏ cuộc:', '/forfeit',
+                { teamId: parseInt(btn.dataset.team, 10) });
+        },
+        'sub-approve': function (btn) { return decideSub(btn, true); },
+        'sub-reject': function (btn) { return decideSub(btn, false); }
+    };
+
+    // Duyệt / từ chối thay người: vẽ lại cả trang (load) cũng tải lại danh sách yêu cầu.
+    function decideSub(btn, approve) {
+        return send(btn, function () { return Api.post(api('/substitute-requests/' + btn.dataset.request + '/decide'), { approve: approve }); });
+    }
+
+    async function copyText(btn) {
+        var text = btn.getAttribute('data-copy');
+        try { await navigator.clipboard.writeText(text); }
+        catch (e) { var ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (x) { } ta.remove(); }
+        var old = btn.textContent; btn.textContent = 'Đã sao chép'; setTimeout(function () { btn.textContent = old; }, 1500);
+    }
+
+    function onRootClick(e) {
+        var copy = e.target.closest('[data-copy]');
+        if (copy && root.contains(copy)) { copyText(copy); return; }
+        var btn = e.target.closest('[data-act]');
+        if (!btn || !root.contains(btn) || btn.disabled || !ACTIONS[btn.dataset.act]) return;
+        ACTIONS[btn.dataset.act](btn);
+    }
+
+    async function saveRoom(form) {
+        Ui.clearFieldErrors(form);
+        var fd = new FormData(form);
+        var code = String(fd.get('roomCode') || '').trim(), pw = String(fd.get('roomPassword') || '').trim();
+        var errs = {};
+        if (!code) errs.RoomCode = 'Vui lòng nhập mã phòng.';
+        else if (code.length > 100) errs.RoomCode = 'Mã phòng tối đa 100 ký tự.';
+        if (pw.length > 100) errs.RoomPassword = 'Mật khẩu phòng tối đa 100 ký tự.';
+        if (Object.keys(errs).length) { Ui.applyFieldErrors(form, errs); return; }
+        var btn = form.querySelector('[type="submit"]');
+        btn.disabled = true;
+        try {
+            var res = await Api.put(api('/room'), { roomCode: code, roomPassword: pw || null });
+            Ui.showAlert(flash, 'success', res.message);
+            load();
+        } catch (err) {
+            btn.disabled = false;
+            Ui.applyFieldErrors(form, err.fieldErrors);
+            Ui.showAlert(flash, 'danger', err.message);
+        }
+    }
+
+    function sendSubstitute(form) {
+        var fd = new FormData(form);
+        if (!fd.get('outAccountId') || !fd.get('inAccountId') || !String(fd.get('reason') || '').trim()) {
+            Ui.showAlert(flash, 'danger', 'Chọn người ra, người vào và ghi lý do thay người.');
+            return;
+        }
+        return send(form.querySelector('[type="submit"]'), function () {
+            return Api.post(api('/substitute-requests'), {
+                teamId: detail.myCaptainTeamId,
+                outAccountId: parseInt(fd.get('outAccountId'), 10),
+                inAccountId: parseInt(fd.get('inAccountId'), 10),
+                reason: fd.get('reason')
+            });
+        });
+    }
+
+    function onRootSubmit(e) {
+        if (e.target.id === 'roomForm') { e.preventDefault(); saveRoom(e.target); }
+        else if (e.target.id === 'subForm') { e.preventDefault(); sendSubstitute(e.target); }
+    }
+
+    // ===== 4. Khởi động =====
+
+    // Chỉ có tin nhắn phòng chờ mới thì không vẽ lại cả trang (phòng chờ tự lấy tin, giữ chỗ đang gõ). Tin nhắn mới phát
+    // "matchchatmessage:*" kèm chủ đề của trận / đội / giải có mã; thiếu chủ đề theo LOẠI khác (match:*, matchreport:*…)
+    // nghĩa là chỉ có tin nhắn đổi.
+    function onlyLobbyChat(got) {
+        return got.every(function (t) { return t.indexOf('matchchatmessage:') === 0 || /^(match|team|account|tournament):\d+$/.test(t); });
     }
 
     document.addEventListener('etoms:layout-ready', async function () {
@@ -493,17 +545,18 @@
         root = document.getElementById('match-root');
         flash = document.getElementById('flash');
         if (!matchId) { root.innerHTML = '<div class="card-etoms"><div class="empty"><h3>Thiếu mã trận đấu</h3></div></div>'; return; }
-        // Khách cũng xem được trang trận (LIVE-02). API chỉ trả mã phòng và nút thao tác cho
-        // trọng tài/BTC/đội trưởng, nên không cần bắt đăng nhập để xem.
-        me = await Ui.currentUser();
+        root.addEventListener('click', onRootClick);
+        root.addEventListener('submit', onRootSubmit);
+        // Khách cũng xem được trang trận (LIVE-02); API chỉ trả mã phòng và nút thao tác cho trọng tài / BTC / đội trưởng.
+        // Lấy phiên đăng nhập (nếu có) trước để API biết ai đang xem.
+        await Ui.currentUser();
         load();
         // Thời gian thực (04/12): trọng tài điểm danh / nhập tỉ số, đội kia báo cáo… thì trang trận tự vẽ lại.
-        // Chỉ có tin nhắn phòng chờ mới thì không vẽ lại cả trang (phòng chờ tự lấy tin, giữ chỗ đang gõ).
         // 14/12: trước đây trang HOÃN vẽ lại khi con trỏ đang ở một ô nhập (chat phòng chờ, mã phòng, tỉ số…) — trang của
         // Ban tổ chức gần như luôn có ô đang chọn nên đội trưởng điểm danh mà BTC không thấy, phải F5. Nay vẽ lại ngay
         // (whileTyping) nhưng giữ nguyên chữ đang gõ dở, ô đang chọn và vị trí con trỏ.
         if (window.EtomsLive) EtomsLive.watch(null, function (got) {
-            if (got.every(function (t) { return t.indexOf("matchchatmessage:") === 0 || /^(match|team|account|tournament):\d+$/.test(t); })) return;
+            if (onlyLobbyChat(got)) return;
             return keepInputs(load);
         }, { whileTyping: true });
     });

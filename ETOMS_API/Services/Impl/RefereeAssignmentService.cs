@@ -148,11 +148,8 @@ public class RefereeAssignmentService : IRefereeAssignmentService
 
         if (match.RefereeAccountId == refereeAccountId) return Result.Success("Trận đã có trọng tài này.");
 
-        var referee = await _uow.Repository<Account>().GetByIdAsync(refereeAccountId);
-        if (referee is null) return Result.Failure("Tài khoản không tồn tại.");
-        if (referee.Status != "ACTIVE") return Result.Failure("Tài khoản này không thể làm trọng tài.");
-        var notInOrg = await NotOrgRefereeAsync(tournament, referee.AccountId);
-        if (notInOrg is not null) return Result.Failure(notInOrg);
+        var (referee, refereeError) = await LoadRefereeAsync(tournament, refereeAccountId.Value);
+        if (refereeError is not null) return Result.Failure(refereeError);
 
         var conflict = await FindConflictAsync(match, referee.AccountId);
         if (conflict is not null) return Result.Failure(conflict);
@@ -172,11 +169,8 @@ public class RefereeAssignmentService : IRefereeAssignmentService
         var blockedReason = BlockedReason(tournament);
         if (blockedReason is not null) return Result<AssignRoundResultDto>.Failure(blockedReason);
 
-        var referee = await _uow.Repository<Account>().GetByIdAsync(request.RefereeAccountId);
-        if (referee is null) return Result<AssignRoundResultDto>.Failure("Tài khoản không tồn tại.");
-        if (referee.Status != "ACTIVE") return Result<AssignRoundResultDto>.Failure("Tài khoản này không thể làm trọng tài.");
-        var notInOrg = await NotOrgRefereeAsync(tournament, referee.AccountId);
-        if (notInOrg is not null) return Result<AssignRoundResultDto>.Failure(notInOrg);
+        var (referee, refereeError) = await LoadRefereeAsync(tournament, request.RefereeAccountId);
+        if (refereeError is not null) return Result<AssignRoundResultDto>.Failure(refereeError);
 
         var matches = await _uow.Repository<Match>().Query()
             .Where(m => m.TournamentId == tournamentId
@@ -213,6 +207,16 @@ public class RefereeAssignmentService : IRefereeAssignmentService
             ? $"Đã gán {result.AssignedCount} trận, bỏ qua {result.SkippedMatches.Count} trận."
             : $"Đã gán {result.AssignedCount} trận.";
         return Result<AssignRoundResultDto>.Success(result, message);
+    }
+
+    // Người được chọn làm trọng tài: tài khoản phải tồn tại, đang hoạt động, và (giải đứng tên đơn vị) là Trọng tài của
+    // đơn vị đó. Hợp lệ thì trả tài khoản, không thì trả lý do.
+    private async Task<(Account Referee, string? Error)> LoadRefereeAsync(Tournament tournament, int accountId)
+    {
+        var referee = await _uow.Repository<Account>().GetByIdAsync(accountId);
+        if (referee is null) return (null!, "Tài khoản không tồn tại.");
+        if (referee.Status != "ACTIVE") return (null!, "Tài khoản này không thể làm trọng tài.");
+        return (referee, await NotOrgRefereeAsync(tournament, referee.AccountId));
     }
 
     // Giải đứng tên đơn vị: người được gán phải là Trọng tài đang hoạt động của đơn vị đó.

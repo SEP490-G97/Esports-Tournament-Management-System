@@ -16,9 +16,16 @@
               '⚠ Đội đang <strong>thiếu người chính thức</strong>: hiện ' + d.starterCount + '/' + d.maxStarters + ' theo luật ' + Ui.escapeHtml(d.gameTitle) + '. Hãy tuyển thêm hoặc dùng mã mời.</div>'
             : '';
 
-        var pendingBanner = d.pendingCount > 0
-            ? '<div class="pending-banner">⏳ Có <b>' + d.pendingCount + ' đơn</b> đang chờ duyệt. ' +
-              '<a href="/team/roster.html?id=' + d.teamId + '" style="color:var(--warn);text-decoration:underline;margin-left:4px">Xem &amp; duyệt ngay →</a></div>'
+        // Đơn ứng tuyển thì đội trưởng duyệt; lời mời đội đã gửi thì chờ tuyển thủ trả lời (đội trưởng chỉ hủy được).
+        var applications = d.pendingApplicationCount || 0;
+        var invitations = d.pendingCount - applications;
+        var rosterLink = '/team/roster.html?id=' + d.teamId;
+        var pendingBanner = applications > 0
+            ? '<div class="pending-banner">⏳ Có <b>' + applications + ' đơn ứng tuyển</b> đang chờ bạn duyệt. ' +
+              '<a href="' + rosterLink + '" style="color:var(--warn);text-decoration:underline;margin-left:4px">Xem &amp; duyệt ngay →</a></div>'
+            : invitations > 0
+            ? '<div class="pending-banner">✉ Đã gửi <b>' + invitations + ' lời mời</b>, đang chờ tuyển thủ chấp nhận. ' +
+              '<a href="' + rosterLink + '" style="color:var(--warn);text-decoration:underline;margin-left:4px">Xem đội hình →</a></div>'
             : '';
 
         var membersHtml = '<div class="row g-3">';
@@ -43,7 +50,7 @@
             '<div class="col"><div class="stat-card h-100"><div class="label">Sĩ số đội</div><div class="num' + (d.isUnderStrength ? '' : ' accent') + '">' + d.activeMemberCount + '/' + d.capacity + '</div><div class="sub">' + d.starterCount + ' chính thức · ' + d.subCount + ' dự bị</div></div></div>' +
             '<div class="col"><div class="stat-card h-100"><div class="label">Giải đang tham gia</div><div class="num">' + d.tournamentCount + '</div><div class="sub">giải đã/đang đăng ký</div></div></div>' +
             '<div class="col"><div class="stat-card h-100"><div class="label">Thẻ phạt</div><div class="num" style="' + (d.penaltyCount > 0 ? 'color:var(--danger)' : '') + '">' + d.penaltyCount + '</div><div class="sub">còn hiệu lực</div></div></div>' +
-            '<div class="col"><div class="stat-card h-100"><div class="label">Đơn chờ duyệt</div><div class="num" style="' + (d.pendingCount > 0 ? 'color:var(--warn)' : '') + '">' + d.pendingCount + '</div><div class="sub">ứng tuyển / lời mời</div></div></div>' +
+            '<div class="col"><div class="stat-card h-100"><div class="label">Đơn chờ duyệt</div><div class="num" style="' + (applications > 0 ? 'color:var(--warn)' : '') + '">' + applications + '</div><div class="sub">' + (invitations > 0 ? invitations + ' lời mời chờ trả lời' : 'đơn ứng tuyển') + '</div></div></div>' +
             '<div class="col"><div class="stat-card h-100"><div class="label">Sức chứa theo luật</div><div class="num" style="font-size:1.4rem;margin-top:12px">' + d.capacity + '</div><div class="sub">' + d.maxStarters + ' chính + ' + d.maxSubstitutes + ' dự bị</div></div></div>' +
             '</div>' +
             pendingBanner +

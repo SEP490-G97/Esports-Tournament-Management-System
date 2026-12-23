@@ -189,7 +189,8 @@
                 '<form id="appeal-decision-form">' +
                 '<div class="field"><label>Tỉ số mới (nếu chấp nhận khiếu nại)</label><div class="row g-2">' +
                 '<div class="col-6"><input name="NewScoreA" type="number" min="0" max="50" class="input" placeholder="' + Ui.escapeHtml(d.teamAName) + '" /></div>' +
-                '<div class="col-6"><input name="NewScoreB" type="number" min="0" max="50" class="input" placeholder="' + Ui.escapeHtml(d.teamBName) + '" /></div></div></div>' +
+                '<div class="col-6"><input name="NewScoreB" type="number" min="0" max="50" class="input" placeholder="' + Ui.escapeHtml(d.teamBName) + '" /></div>' +
+                '<span class="field-error col-12" data-field-error="NewScoreA"></span></div></div>' +
                 '<div class="field"><label>Kết luận <span class="req">*</span></label>' +
                 '<textarea name="OutcomeNote" class="input" rows="3" minlength="10" maxlength="1000" required></textarea>' +
                 '<span class="field-error" data-field-error="OutcomeNote"></span></div>' +
@@ -303,6 +304,11 @@
                     Ui.clearFieldErrors(appealForm);
                     var newScoreA = appealForm.querySelector('[name="NewScoreA"]').value;
                     var newScoreB = appealForm.querySelector('[name="NewScoreB"]').value;
+                    // Chấp nhận khiếu nại = đổi kết quả: cần tỉ số mới của cả hai đội và phải có đội thắng (máy chủ cũng kiểm).
+                    if (btn.dataset.upheld === 'true' && (!newScoreA || !newScoreB || parseInt(newScoreA, 10) === parseInt(newScoreB, 10))) {
+                        Ui.applyFieldErrors(appealForm, { NewScoreA: !newScoreA || !newScoreB ? 'Chấp nhận khiếu nại thì phải nhập tỉ số mới.' : 'Phải có đội thắng: hai tỉ số không được bằng nhau.' });
+                        return;
+                    }
                     try {
                         var res = await Api.post('/api/disputes/' + disputeId + '/appeal/decision', {
                             Upheld: btn.dataset.upheld === 'true',

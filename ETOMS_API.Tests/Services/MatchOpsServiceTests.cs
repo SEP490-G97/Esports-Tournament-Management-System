@@ -164,6 +164,17 @@ public class MatchOpsServiceTests : IDisposable
         await AssertRejected(() => _svc.SelfCheckInAsync(_final.MatchId, _capA.AccountId), "Trận chưa đủ hai đội nên chưa điểm danh được.");
     }
 
+    // Điểm danh hộ ô còn trống thì đội vào sau sẽ bị coi là đã điểm danh sẵn.
+    [Theory]
+    [InlineData("A")]
+    [InlineData("B")]
+    public async Task ManualCheckIn_OpponentNotKnownYet_Rejected(string side)
+    {
+        Set(_final, m => m.TeamAid = _a.TeamId);
+        await AssertRejected(() => _svc.ManualCheckInAsync(_final.MatchId, _organizer.AccountId, Manual(side)),
+            "Trận chưa đủ hai đội nên chưa điểm danh được.");
+    }
+
     [Fact]
     public async Task SelfCheckIn_PreviousMatchDisputed_Frozen()
     {
@@ -377,6 +388,15 @@ public class MatchOpsServiceTests : IDisposable
     public async Task Walkover_WinnerNotInMatch_Rejected()
         => await AssertRejected(() => _svc.ProcessWalkoverAsync(_semi1.MatchId, _organizer.AccountId, Walkover(_c.TeamId)), "Đội thắng không thuộc trận này.");
 
+    // Chung kết mới có Đội A (Bán kết 2 chưa xong): xử thắng lúc này thì đội thắng Bán kết 2 mất trận.
+    [Fact]
+    public async Task Walkover_OpponentNotKnownYet_Rejected()
+    {
+        Set(_final, m => m.TeamAid = _a.TeamId);
+        await AssertRejected(() => _svc.ProcessWalkoverAsync(_final.MatchId, _organizer.AccountId, Walkover(_a.TeamId)),
+            "Trận chưa đủ hai đội nên chưa xử thắng trắng được.");
+    }
+
     [Theory]
     [InlineData("VERIFIED", null)]
     [InlineData("WALKOVER", "WALKOVER")]
@@ -423,4 +443,42 @@ public class MatchOpsServiceTests : IDisposable
         await AssertRejected(() => _svc.ForfeitAsync(_semi1.MatchId, _capB.AccountId, new ForfeitRequest { TeamId = _b.TeamId, Reason = "Thiếu người do ốm" }),
             "Trận đã kết thúc, không thể bỏ cuộc.");
     }
+
+    // Chung kết mới có Đội A: bỏ cuộc lúc này thì trận không có đội thắng, đội thắng Bán kết 2 vào sau sẽ kẹt.
+    [Fact]
+    public async Task Forfeit_OpponentNotKnownYet_Rejected()
+    {
+        Set(_final, m => m.TeamAid = _a.TeamId);
+        await AssertRejected(() => _svc.ForfeitAsync(_final.MatchId, _capA.AccountId, new ForfeitRequest { TeamId = _a.TeamId, Reason = "Thiếu người do ốm" }),
+            "Trận chưa đủ hai đội nên chưa bỏ cuộc được.");
+    }
+
+    // ===== DisqualifyAsync: trọng tài / Ban tổ chức tước quyền thi đấu =====
+
+    [Fact]
+    public async Task Disqualify_TeamB_PenaltyAddedAWinsAndAdvances()
+    {
+        var r = await _svc.DisqualifyAsync(_semi1.MatchId, _referee.AccountId, new DisqualifyRequest { TeamId = _b.TeamId, Reason = "Dùng phần mềm gian lận" });
+
+        Assert.True(r.IsSuccess);
+        Assert.Equal("Đã tước quyền thi đấu của đội.", r.Message);
+        var m = Reload(_semi1);
+        Assert.Equal(("WALKOVER", (int?)_a.TeamId), (m.Status, m.WinnerTeamId));
+        Assert.Equal(_a.TeamId, Reload(_final).TeamAid);
+        Assert.True(await _t.Db.Penalties.AnyAsync(p => p.TeamId == _b.TeamId && p.Severity == "DISQUALIFICATION" && p.MatchId == _semi1.MatchId));
+        Assert.Contains(_t.Db.Notifications, n => n.AccountId == _capA.AccountId && n.Title == "Đội bạn thắng trắng");
+    }
+
+    [Fact]
+    public async Task Disqualify_OpponentNotKnownYet_Rejected()
+    {
+        Set(_final, m => m.TeamAid = _a.TeamId);
+        await AssertRejected(() => _svc.DisqualifyAsync(_final.MatchId, _organizer.AccountId, new DisqualifyRequest { TeamId = _a.TeamId, Reason = "Dùng phần mềm gian lận" }),
+            "Trận chưa đủ hai đội nên chưa tước quyền ở trận này được.");
+    }
+
+    [Fact]
+    public async Task Disqualify_Captain_Forbidden()
+        => await AssertRejected(() => _svc.DisqualifyAsync(_semi1.MatchId, _capA.AccountId, new DisqualifyRequest { TeamId = _b.TeamId, Reason = "Dùng phần mềm gian lận" }),
+            "Chỉ trọng tài của trận hoặc BTC mới được thao tác.", 403);
 }

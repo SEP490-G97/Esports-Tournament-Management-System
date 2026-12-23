@@ -1,5 +1,8 @@
+// Trang Xếp lịch (luồng chính 4): mỗi vòng một khung — xếp giờ từng trận hoặc cả vòng (giờ trận đầu + khoảng cách).
+// Mỗi lần lưu / tự cập nhật đều vẽ lại toàn bộ, nhưng trang số + từ khóa tìm của từng vòng được giữ (pagerStates).
 (function () {
     var tournamentId = null;
+    var pagerStates = {};   // 'stageNo-roundNo' → { page, keyword } của danh sách trận vòng đó
 
     function flash() { return document.getElementById('flash'); }
 
@@ -109,8 +112,10 @@
         // Vòng nhiều trận (64 đội → 32 trận vòng 1): tìm theo đội + phân trang 10 trận (góp ý 27/11).
         // "Xếp cả vòng" vẫn xếp toàn bộ trận của vòng, không chỉ trang đang xem.
         board.rounds.forEach(function (r) {
-            Ui.listPager(root.querySelector('[data-round-list="' + r.stageNo + '-' + r.roundNo + '"]'), {
+            var key = r.stageNo + '-' + r.roundNo;
+            Ui.listPager(root.querySelector('[data-round-list="' + key + '"]'), {
                 items: r.matches, pageSize: 10, listClass: 'schedule-list', placeholder: 'Tìm trận theo tên đội...',
+                state: pagerStates[key] = pagerStates[key] || {},
                 render: function (m) { return matchRow(m, min); },
                 text: function (m) { return m.label + ' ' + m.teamAName + ' ' + m.teamBName + ' ' + (m.refereeName || '') + ' ' + m.statusLabel; },
                 after: wire

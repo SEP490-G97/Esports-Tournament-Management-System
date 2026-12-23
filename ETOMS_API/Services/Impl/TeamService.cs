@@ -8,21 +8,30 @@ using Microsoft.Extensions.Caching.Memory;
 
 namespace ETOMS_API.Services.Impl;
 
-// Đội trưởng = Team.CaptainAccountId, đồng thời là 1 TeamMember Slot=STARTER (không có
-// Slot riêng cho CAPTAIN). Mã mời là một mã duy nhất nằm trên Team.
+// LUỒNG CHÍNH 2 — Lập đội và mời thành viên (trang /team/*, controller TeamsApiController).
+//   Tạo đội            CreateTeamAsync (kèm mời luôn tối đa đủ quân số) / SearchPlayersAsync
+//   Lời mời            GetMyInvitationsAsync, RespondInvitationAsync (tuyển thủ chấp nhận / từ chối)
+//   Mã mời             GenerateInviteAsync, RevokeInviteAsync, JoinByCodeAsync
+//   Đội hình           ChangeSlotAsync, SwapSlotsAsync, KickMemberAsync, Approve/RejectMemberAsync
+//   Đội trưởng, rời đội, giải tán   TransferCaptainAsync, LeaveTeamAsync, DisbandTeamAsync
+// Đội trưởng = Team.CaptainAccountId, đồng thời là 1 TeamMember Slot=STARTER (không có Slot riêng cho CAPTAIN).
+// Một TeamMember PENDING là lời mời (Direction INVITED, chờ tuyển thủ) hoặc đơn ứng tuyển (APPLIED, chờ đội trưởng).
+// Mã mời là một mã duy nhất nằm trên Team. Mỗi tuyển thủ chỉ ở một đội của mỗi tựa game (DB cũng ép).
 public class TeamService : ITeamService
 {
     private readonly IUnitOfWork _uow;
 
-    private readonly Microsoft.Extensions.Caching.Memory.IMemoryCache _cache;
+    private readonly IMemoryCache _cache;
 
-    public TeamService(IUnitOfWork uow, Microsoft.Extensions.Caching.Memory.IMemoryCache cache)
+    public TeamService(IUnitOfWork uow, IMemoryCache cache)
     {
         _uow = uow;
         _cache = cache;
     }
 
     // ===== TEAM-01: Tạo đội =====
+    // Kiểm hết (người tạo, game, tên/thẻ trùng, đã có đội, danh sách mời) TRƯỚC khi ghi; rồi lưu đội + đội trưởng +
+    // lời mời + thông báo trong MỘT lần SaveChanges nên không bao giờ sinh đội dở dang.
     public async Task<Result<int>> CreateTeamAsync(CreateTeamRequest request, int captainAccountId)
     {
         var name = request.Name.Trim();
@@ -33,9 +42,12 @@ public class TeamService : ITeamService
         if (creator is null || creator.Role != "PLAYER")
             return Result<int>.Failure("Chỉ tài khoản tuyển thủ được tạo đội. Ban tổ chức và quản trị viên không tham gia thi đấu.", StatusCodes.Status403Forbidden);
 
-        var gameOk = await _uow.Repository<Game>()
-            .AnyAsync(g => g.GameId == request.GameId && g.Status == "ACTIVE");
-        if (!gameOk)
+        // DTO kiểm 2–150 ký tự trên chuỗi gốc: "a " qua được nhưng cắt khoảng trắng chỉ còn 1 ký tự (bấm thử 22/12).
+        if (name.Length < 2)
+            return Result<int>.FieldFailure(nameof(request.Name), "Tên đội phải từ 2 đến 150 ký tự.");
+
+        var game = await _uow.Repository<Game>().GetByIdAsync(request.GameId);
+        if (game is null || game.Status != "ACTIVE")
             return Result<int>.FieldFailure(nameof(request.GameId), "Tựa game không hợp lệ hoặc đã ngừng hoạt động.");
 
         if (await _uow.Repository<Team>().AnyAsync(t => t.GameId == request.GameId && t.Name == name))
@@ -53,24 +65,10 @@ public class TeamService : ITeamService
         if (description is { Length: > 500 })
             return Result<int>.FieldFailure(nameof(request.Description), "Giới thiệu đội tối đa 500 ký tự.");
 
-        // Mời tuyển thủ ngay khi tạo đội (không bắt buộc) — kiểm hết TRƯỚC khi tạo để không sinh đội dở dang.
-        var game = await _uow.Repository<Game>().GetByIdAsync(request.GameId);
-        var inviteIds = (request.InviteAccountIds ?? new List<int>()).Where(id => id > 0).Distinct().ToList();
-        var maxInvites = Math.Max(0, (game?.MaxStarters ?? 1) + (game?.MaxSubstitutes ?? 0) - 1);
-        if (inviteIds.Contains(captainAccountId))
-            return Result<int>.FieldFailure(nameof(request.InviteAccountIds), "Không cần mời chính mình — bạn là đội trưởng.");
-        if (inviteIds.Count > maxInvites)
-            return Result<int>.FieldFailure(nameof(request.InviteAccountIds), $"Tựa game này mỗi đội tối đa {maxInvites + 1} người, nên chỉ mời được tối đa {maxInvites} tuyển thủ.");
-        var invitees = inviteIds.Count == 0 ? new List<Account>() : await _uow.Repository<Account>().Query()
-            .Where(a => inviteIds.Contains(a.AccountId) && a.Status == "ACTIVE" && a.Role == "PLAYER").ToListAsync();
-        if (invitees.Count != inviteIds.Count)
-            return Result<int>.FieldFailure(nameof(request.InviteAccountIds), "Có tuyển thủ được mời không tồn tại hoặc đang bị khóa.");
-        var busy = inviteIds.Count == 0 ? new List<int>() : await _uow.Repository<TeamMember>().Query()
-            .Where(m => m.GameId == request.GameId && m.Status == "ACTIVE" && inviteIds.Contains(m.AccountId))
-            .Select(m => m.AccountId).Distinct().ToListAsync();
-        if (busy.Count > 0)
-            return Result<int>.FieldFailure(nameof(request.InviteAccountIds),
-                "Đã thuộc một đội của tựa game này nên không mời được: " + string.Join(", ", invitees.Where(a => busy.Contains(a.AccountId)).Select(a => a.FullName)) + ".");
+        // Mời tuyển thủ ngay khi tạo đội (không bắt buộc).
+        var (invitees, inviteError) = await CheckInviteesAsync(request.InviteAccountIds, captainAccountId, game);
+        if (inviteError != null)
+            return Result<int>.FieldFailure(nameof(request.InviteAccountIds), inviteError);
 
         var now = DateTime.UtcNow;
         var team = new Team
@@ -112,23 +110,48 @@ public class TeamService : ITeamService
                 Message = "Mời tham gia ngay khi lập đội.",
                 CreatedAt = now
             });
-            await _uow.Repository<Notification>().AddAsync(new Notification
-            {
-                AccountId = invitee.AccountId,
-                NotificationType = "SYSTEM",
-                Title = "Lời mời vào đội " + name,
-                Body = $"{creator.FullName} mời bạn tham gia đội {name} [{tag}] ({game?.Title}). Vào \"Các đội của tôi\" để chấp nhận hoặc từ chối.",
-                LinkUrl = "/team/mine.html#invitations",
-                Channel = "IN_APP",
-                IsRead = false,
-                SentAt = now
-            });
+            await AddNotificationAsync(invitee.AccountId, "Lời mời vào đội " + name,
+                $"{creator.FullName} mời bạn tham gia đội {name} [{tag}] ({game.Title}). Vào \"Các đội của tôi\" để chấp nhận hoặc từ chối.",
+                "/team/mine.html#invitations");
         }
-        await _uow.SaveChangesAsync();
+        try { await _uow.SaveChangesAsync(); }
+        catch (DbUpdateException)
+        {
+            // Hai người bấm tạo cùng lúc: chỉ mục duy nhất của DB chặn tên/thẻ trùng hoặc người tạo đã vào đội khác.
+            return Result<int>.FieldFailure(nameof(request.Name),
+                "Không tạo được đội: tên hoặc thẻ đội vừa được đội khác dùng, hoặc bạn vừa vào một đội khác của tựa game này. Hãy thử lại.");
+        }
 
         return Result<int>.Success(team.TeamId, invitees.Count == 0
             ? "Tạo đội thành công."
             : $"Tạo đội thành công. Đã gửi lời mời tới {invitees.Count} tuyển thủ.");
+    }
+
+    // Danh sách mời lúc tạo đội: không mời chính mình, không quá quân số của tựa game (trừ chỗ của đội trưởng),
+    // người được mời phải là tuyển thủ đang hoạt động và chưa ở đội nào của tựa game. Error null = hợp lệ.
+    private async Task<(List<Account> Invitees, string? Error)> CheckInviteesAsync(List<int>? requestedIds, int captainAccountId, Game game)
+    {
+        var ids = (requestedIds ?? new List<int>()).Where(id => id > 0).Distinct().ToList();
+        if (ids.Count == 0) return (new List<Account>(), null);
+
+        var maxInvites = Math.Max(0, game.MaxStarters + game.MaxSubstitutes - 1);
+        if (ids.Contains(captainAccountId))
+            return (new List<Account>(), "Không cần mời chính mình — bạn là đội trưởng.");
+        if (ids.Count > maxInvites)
+            return (new List<Account>(), $"Tựa game này mỗi đội tối đa {maxInvites + 1} người, nên chỉ mời được tối đa {maxInvites} tuyển thủ.");
+
+        var invitees = await _uow.Repository<Account>().Query()
+            .Where(a => ids.Contains(a.AccountId) && a.Status == "ACTIVE" && a.Role == "PLAYER").ToListAsync();
+        if (invitees.Count != ids.Count)
+            return (invitees, "Có tuyển thủ được mời không tồn tại hoặc đang bị khóa.");
+
+        var busy = await _uow.Repository<TeamMember>().Query()
+            .Where(m => m.GameId == game.GameId && m.Status == "ACTIVE" && ids.Contains(m.AccountId))
+            .Select(m => m.AccountId).Distinct().ToListAsync();
+        if (busy.Count > 0)
+            return (invitees, "Đã thuộc một đội của tựa game này nên không mời được: "
+                + string.Join(", ", invitees.Where(a => busy.Contains(a.AccountId)).Select(a => a.FullName)) + ".");
+        return (invitees, null);
     }
 
     // ===== TEAM-01: tìm tuyển thủ để mời ngay khi tạo đội =====
@@ -207,12 +230,10 @@ public class TeamService : ITeamService
         if (await _uow.Repository<TeamMember>().AnyAsync(x => x.AccountId == accountId && x.GameId == m.GameId && x.Status == "ACTIVE"))
             return Result.Failure("Bạn đã thuộc một đội khác của tựa game này. Rời đội đó trước khi nhận lời mời.");
 
-        var game = await _uow.Repository<Game>().GetByIdAsync(m.GameId);
-        var (starters, subs) = await CountSlotsAsync(m.TeamId);
-        if (game is not null && starters < game.MaxStarters) m.Slot = "STARTER";
-        else if (game is not null && subs < game.MaxSubstitutes) m.Slot = "SUBSTITUTE";
-        else return Result.Failure("Đội đã đủ quân số theo luật của tựa game.");
+        var slot = await PickFreeSlotAsync(m.TeamId, m.GameId);
+        if (slot is null) return Result.Failure("Đội đã đủ quân số theo luật của tựa game.");
 
+        m.Slot = slot;
         m.Status = "ACTIVE";
         m.JoinedAt = DateTime.UtcNow;
         _uow.Repository<TeamMember>().Update(m);
@@ -222,6 +243,7 @@ public class TeamService : ITeamService
         {
             return Result.Failure("Không thể gia nhập: bạn đã thuộc một đội khác trong tựa game này.");
         }
+        await CloseRecruitmentIfFullAsync(m.TeamId, m.GameId);
         return Result.Success($"Đã gia nhập đội {m.Team.Name}.");
     }
 
@@ -231,18 +253,8 @@ public class TeamService : ITeamService
     private Task<bool> IsPlayerAsync(int accountId)
         => _uow.Repository<Account>().AnyAsync(a => a.AccountId == accountId && a.Role == "PLAYER");
 
-    private async Task NotifyCaptainAsync(Team team, string body)
-        => await _uow.Repository<Notification>().AddAsync(new Notification
-        {
-            AccountId = team.CaptainAccountId,
-            NotificationType = "SYSTEM",
-            Title = "Phản hồi lời mời vào đội",
-            Body = body,
-            LinkUrl = "/team/roster.html?id=" + team.TeamId,
-            Channel = "IN_APP",
-            IsRead = false,
-            SentAt = DateTime.UtcNow
-        });
+    private Task NotifyCaptainAsync(Team team, string body)
+        => AddNotificationAsync(team.CaptainAccountId, "Phản hồi lời mời vào đội", body, "/team/roster.html?id=" + team.TeamId);
 
     public async Task<IReadOnlyList<TeamListItemDto>> GetAllTeamsAsync(TeamSearchRequest? filter = null)
         => await ToListItems(FilterTeams(filter ?? new TeamSearchRequest())).ToListAsync();
@@ -420,8 +432,10 @@ public class TeamService : ITeamService
                 && r.Status != "DRAFT" && r.Status != "REJECTED" && r.Status != "WITHDRAWN" && r.Status != "DISQUALIFIED");
         dto.PenaltyCount = await _uow.Repository<Penalty>().Query()
             .CountAsync(p => p.TeamId == teamId && p.Status == "ACTIVE");
-        dto.PendingCount = await _uow.Repository<TeamMember>().Query()
-            .CountAsync(m => m.TeamId == teamId && m.Status == "PENDING");
+        var pending = await _uow.Repository<TeamMember>().Query()
+            .Where(m => m.TeamId == teamId && m.Status == "PENDING").Select(m => m.Direction).ToListAsync();
+        dto.PendingCount = pending.Count;
+        dto.PendingApplicationCount = pending.Count(d => d != "INVITED");
 
         return dto;
     }
@@ -441,9 +455,10 @@ public class TeamService : ITeamService
 
     public async Task<Result<string>> GenerateInviteAsync(int teamId, int captainAccountId, CreateInviteRequest request)
     {
-        var team = await _uow.Repository<Team>().GetByIdAsync(teamId);
-        if (team is null) return Result<string>.Failure("Không tìm thấy đội.");
-        if (team.CaptainAccountId != captainAccountId) return Result<string>.Failure("Chỉ đội trưởng được tạo mã mời.");
+        var (team, error) = await LoadTeamAsCaptainAsync(teamId, captainAccountId, "Chỉ đội trưởng được tạo mã mời.", requireUnlocked: false);
+        if (team is null) return Result<string>.Failure(error!);
+        // Đội đã giải tán thì mã mời không còn ý nghĩa (JoinByCode cũng từ chối) — báo luôn thay vì tạo mã vô dụng.
+        if (team.Status != "ACTIVE") return Result<string>.Failure("Đội đã giải tán, không tạo được mã mời.");
 
         string code;
         do { code = GenerateCode(); }
@@ -458,9 +473,8 @@ public class TeamService : ITeamService
 
     public async Task<Result> RevokeInviteAsync(int teamId, int captainAccountId)
     {
-        var team = await _uow.Repository<Team>().GetByIdAsync(teamId);
-        if (team is null) return Result.Failure("Không tìm thấy đội.");
-        if (team.CaptainAccountId != captainAccountId) return Result.Failure("Chỉ đội trưởng được thu hồi mã.");
+        var (team, error) = await LoadTeamAsCaptainAsync(teamId, captainAccountId, "Chỉ đội trưởng được thu hồi mã.", requireUnlocked: false);
+        if (team is null) return Result.Failure(error!);
 
         team.InviteCode = null;
         team.InviteExpiresAt = null;
@@ -489,12 +503,9 @@ public class TeamService : ITeamService
         if (await _uow.Repository<TeamMember>().AnyAsync(m => m.GameId == team.GameId && m.AccountId == accountId && m.Status == "ACTIVE"))
             return Result<int>.FieldFailure(nameof(JoinTeamRequest.Code), "Bạn đã thuộc một đội khác trong tựa game này.");
 
-        var game = await _uow.Repository<Game>().GetByIdAsync(team.GameId);
-        var (starters, subs) = await CountSlotsAsync(team.TeamId);
-        string slot;
-        if (game is not null && starters < game.MaxStarters) slot = "STARTER";
-        else if (game is not null && subs < game.MaxSubstitutes) slot = "SUBSTITUTE";
-        else return Result<int>.FieldFailure(nameof(JoinTeamRequest.Code), "Đội đã đủ quân số theo luật, không thể nhận thêm.");
+        var slot = await PickFreeSlotAsync(team.TeamId, team.GameId);
+        if (slot is null)
+            return Result<int>.FieldFailure(nameof(JoinTeamRequest.Code), "Đội đã đủ quân số theo luật, không thể nhận thêm.");
 
         await _uow.Repository<TeamMember>().AddAsync(new TeamMember
         {
@@ -512,6 +523,7 @@ public class TeamService : ITeamService
         {
             return Result<int>.FieldFailure(nameof(JoinTeamRequest.Code), "Không thể gia nhập: bạn đã thuộc một đội trong tựa game này hoặc đội vừa đầy.");
         }
+        await CloseRecruitmentIfFullAsync(team.TeamId, team.GameId);
         return Result<int>.Success(team.TeamId, "Gia nhập đội thành công.");
     }
 
@@ -552,20 +564,21 @@ public class TeamService : ITeamService
         return dto;
     }
 
+    // ===== TEAM-03: đội trưởng sắp xếp đội hình =====
+    // Mọi thao tác dưới đây đều qua LoadTeamAsCaptainAsync: đội tồn tại → người gọi là đội trưởng → đội hình chưa khóa.
+
     public async Task<Result> ChangeSlotAsync(int teamId, int targetAccountId, string newSlot, int captainAccountId)
     {
         if (newSlot != "STARTER" && newSlot != "SUBSTITUTE") return Result.Failure("Vị trí không hợp lệ.");
-        var team = await _uow.Repository<Team>().GetByIdAsync(teamId);
-        if (team is null) return Result.Failure("Không tìm thấy đội.");
-        if (team.CaptainAccountId != captainAccountId) return Result.Failure("Chỉ đội trưởng được thao tác.");
-        if (await IsRosterLockedAsync(teamId)) return Result.Failure("Đội hình đang bị khóa vì đội có giải đã chốt nhánh hoặc đang thi đấu.");
+        var (team, error) = await LoadTeamAsCaptainAsync(teamId, captainAccountId, "Chỉ đội trưởng được thao tác.");
+        if (team is null) return Result.Failure(error!);
         if (targetAccountId == team.CaptainAccountId) return Result.Failure("Không thể đổi vị trí của đội trưởng.");
 
-        var m = await _uow.Repository<TeamMember>().Query()
-            .FirstOrDefaultAsync(x => x.TeamId == teamId && x.AccountId == targetAccountId && x.Status == "ACTIVE");
+        var m = await FindMemberAsync(teamId, targetAccountId, "ACTIVE");
         if (m is null) return Result.Failure("Thành viên không thuộc đội.");
         if (m.Slot == newSlot) return Result.Success();
 
+        // Còn suất của loại muốn chuyển sang không (theo luật tựa game).
         var game = await _uow.Repository<Game>().GetByIdAsync(team.GameId);
         var (starters, subs) = await CountSlotsAsync(teamId);
         if (newSlot == "STARTER" && game is not null && starters >= game.MaxStarters)
@@ -583,18 +596,13 @@ public class TeamService : ITeamService
     // (trước đây phải loại bớt một người mới đổi được). Đội trưởng không đổi vị trí.
     public async Task<Result> SwapSlotsAsync(int teamId, int starterAccountId, int substituteAccountId, int captainAccountId)
     {
-        var team = await _uow.Repository<Team>().GetByIdAsync(teamId);
-        if (team is null) return Result.Failure("Không tìm thấy đội.");
-        if (team.CaptainAccountId != captainAccountId) return Result.Failure("Chỉ đội trưởng được thao tác.");
-        if (await IsRosterLockedAsync(teamId)) return Result.Failure("Đội hình đang bị khóa vì đội có giải đã chốt nhánh hoặc đang thi đấu.");
+        var (team, error) = await LoadTeamAsCaptainAsync(teamId, captainAccountId, "Chỉ đội trưởng được thao tác.");
+        if (team is null) return Result.Failure(error!);
         if (starterAccountId == team.CaptainAccountId || substituteAccountId == team.CaptainAccountId)
             return Result.Failure("Không thể đổi vị trí của đội trưởng.");
 
-        var members = await _uow.Repository<TeamMember>().Query()
-            .Where(x => x.TeamId == teamId && x.Status == "ACTIVE" && (x.AccountId == starterAccountId || x.AccountId == substituteAccountId))
-            .ToListAsync();
-        var starter = members.FirstOrDefault(x => x.AccountId == starterAccountId);
-        var sub = members.FirstOrDefault(x => x.AccountId == substituteAccountId);
+        var starter = await FindMemberAsync(teamId, starterAccountId, "ACTIVE");
+        var sub = await FindMemberAsync(teamId, substituteAccountId, "ACTIVE");
         if (starter is null || sub is null) return Result.Failure("Thành viên không thuộc đội.");
         if (starter.Slot != "STARTER" || sub.Slot != "SUBSTITUTE")
             return Result.Failure("Cần chọn một tuyển thủ chính thức và một tuyển thủ dự bị để đổi chỗ.");
@@ -609,14 +617,11 @@ public class TeamService : ITeamService
 
     public async Task<Result> KickMemberAsync(int teamId, int targetAccountId, int captainAccountId)
     {
-        var team = await _uow.Repository<Team>().GetByIdAsync(teamId);
-        if (team is null) return Result.Failure("Không tìm thấy đội.");
-        if (team.CaptainAccountId != captainAccountId) return Result.Failure("Chỉ đội trưởng được thao tác.");
-        if (await IsRosterLockedAsync(teamId)) return Result.Failure("Đội hình đang bị khóa vì đội có giải đã chốt nhánh hoặc đang thi đấu.");
+        var (team, error) = await LoadTeamAsCaptainAsync(teamId, captainAccountId, "Chỉ đội trưởng được thao tác.");
+        if (team is null) return Result.Failure(error!);
         if (targetAccountId == team.CaptainAccountId) return Result.Failure("Không thể loại đội trưởng khỏi đội.");
 
-        var m = await _uow.Repository<TeamMember>().Query()
-            .FirstOrDefaultAsync(x => x.TeamId == teamId && x.AccountId == targetAccountId && x.Status == "ACTIVE");
+        var m = await FindMemberAsync(teamId, targetAccountId, "ACTIVE");
         if (m is null) return Result.Failure("Thành viên không thuộc đội.");
 
         m.Status = "REMOVED"; m.LeftAt = DateTime.UtcNow;
@@ -625,26 +630,21 @@ public class TeamService : ITeamService
         return Result.Success("Đã loại thành viên khỏi đội.");
     }
 
+    // Duyệt ĐƠN ỨNG TUYỂN (tuyển thủ tự xin vào). Lời mời do đội gửi thì phải chính tuyển thủ chấp nhận.
     public async Task<Result> ApproveMemberAsync(int teamId, int targetAccountId, int captainAccountId)
     {
-        var team = await _uow.Repository<Team>().GetByIdAsync(teamId);
-        if (team is null) return Result.Failure("Không tìm thấy đội.");
-        if (team.CaptainAccountId != captainAccountId) return Result.Failure("Chỉ đội trưởng được duyệt đơn.");
-        if (await IsRosterLockedAsync(teamId)) return Result.Failure("Đội hình đang bị khóa vì đội có giải đã chốt nhánh hoặc đang thi đấu.");
+        var (team, error) = await LoadTeamAsCaptainAsync(teamId, captainAccountId, "Chỉ đội trưởng được duyệt đơn.");
+        if (team is null) return Result.Failure(error!);
 
-        var m = await _uow.Repository<TeamMember>().Query()
-            .FirstOrDefaultAsync(x => x.TeamId == teamId && x.AccountId == targetAccountId && x.Status == "PENDING");
+        var m = await FindMemberAsync(teamId, targetAccountId, "PENDING");
         if (m is null) return Result.Failure("Không tìm thấy đơn chờ duyệt.");
-        // Lời mời do đội gửi phải do chính tuyển thủ chấp nhận — đội trưởng không duyệt thay.
         if (m.Direction == "INVITED") return Result.Failure("Đây là lời mời đội đã gửi, đang chờ tuyển thủ chấp nhận. Đội trưởng chỉ có thể hủy lời mời.");
         if (!await IsPlayerAsync(targetAccountId)) return Result.Failure("Người này không phải tài khoản tuyển thủ (Ban tổ chức / quản trị viên không tham gia đội).");
 
-        var game = await _uow.Repository<Game>().GetByIdAsync(team.GameId);
-        var (starters, subs) = await CountSlotsAsync(teamId);
-        if (game is not null && starters < game.MaxStarters) m.Slot = "STARTER";
-        else if (game is not null && subs < game.MaxSubstitutes) m.Slot = "SUBSTITUTE";
-        else return Result.Failure("Đội đã đủ quân số theo luật, không thể duyệt thêm.");
+        var slot = await PickFreeSlotAsync(teamId, team.GameId);
+        if (slot is null) return Result.Failure("Đội đã đủ quân số theo luật, không thể duyệt thêm.");
 
+        m.Slot = slot;
         m.Status = "ACTIVE";
         m.JoinedAt = DateTime.UtcNow;
         _uow.Repository<TeamMember>().Update(m);
@@ -653,17 +653,17 @@ public class TeamService : ITeamService
         {
             return Result.Failure("Không thể duyệt: người này đã thuộc một đội khác trong tựa game.");
         }
+        await CloseRecruitmentIfFullAsync(teamId, team.GameId);
         return Result.Success("Đã duyệt đơn, thành viên gia nhập đội.");
     }
 
+    // Từ chối đơn ứng tuyển hoặc hủy lời mời đội đã gửi. Không đổi đội hình nên không cần kiểm khóa.
     public async Task<Result> RejectMemberAsync(int teamId, int targetAccountId, int captainAccountId)
     {
-        var team = await _uow.Repository<Team>().GetByIdAsync(teamId);
-        if (team is null) return Result.Failure("Không tìm thấy đội.");
-        if (team.CaptainAccountId != captainAccountId) return Result.Failure("Chỉ đội trưởng được từ chối đơn.");
+        var (team, error) = await LoadTeamAsCaptainAsync(teamId, captainAccountId, "Chỉ đội trưởng được từ chối đơn.", requireUnlocked: false);
+        if (team is null) return Result.Failure(error!);
 
-        var m = await _uow.Repository<TeamMember>().Query()
-            .FirstOrDefaultAsync(x => x.TeamId == teamId && x.AccountId == targetAccountId && x.Status == "PENDING");
+        var m = await FindMemberAsync(teamId, targetAccountId, "PENDING");
         if (m is null) return Result.Failure("Không tìm thấy đơn chờ duyệt.");
 
         m.Status = "REJECTED";
@@ -675,18 +675,15 @@ public class TeamService : ITeamService
     // ===== TEAM-07: Chuyển quyền đội trưởng =====
     public async Task<Result> TransferCaptainAsync(int teamId, int newCaptainAccountId, int currentCaptainAccountId)
     {
-        var team = await _uow.Repository<Team>().GetByIdAsync(teamId);
-        if (team is null) return Result.Failure("Không tìm thấy đội.");
-        if (team.CaptainAccountId != currentCaptainAccountId) return Result.Failure("Chỉ đội trưởng hiện tại được chuyển quyền.");
+        var (team, error) = await LoadTeamAsCaptainAsync(teamId, currentCaptainAccountId, "Chỉ đội trưởng hiện tại được chuyển quyền.", requireUnlocked: false);
+        if (team is null) return Result.Failure(error!);
         if (newCaptainAccountId == currentCaptainAccountId) return Result.Failure("Người nhận phải khác đội trưởng hiện tại.");
-        if (await IsRosterLockedAsync(teamId)) return Result.Failure("Đội hình đang bị khóa vì đội có giải đã chốt nhánh hoặc đang thi đấu.");
+        if (await IsRosterLockedAsync(teamId)) return Result.Failure(RosterLockedMessage);
 
-        var newCap = await _uow.Repository<TeamMember>().Query()
-            .FirstOrDefaultAsync(m => m.TeamId == teamId && m.AccountId == newCaptainAccountId && m.Status == "ACTIVE");
+        var newCap = await FindMemberAsync(teamId, newCaptainAccountId, "ACTIVE");
         if (newCap is null) return Result.Failure("Người nhận phải là thành viên đang hoạt động của đội.");
 
-        // Đội trưởng mới nên là chính thức — nếu đang là dự bị thì đưa lên chính thức, nhưng
-        // phải còn suất chính thức theo luật (giống kiểm tra ở ChangeSlotAsync).
+        // Đội trưởng luôn là chính thức — người nhận đang dự bị thì đưa lên, nhưng phải còn suất chính thức theo luật.
         if (newCap.Slot != "STARTER")
         {
             var game = await _uow.Repository<Game>().GetByIdAsync(team.GameId);
@@ -699,12 +696,9 @@ public class TeamService : ITeamService
         team.CaptainAccountId = newCaptainAccountId;
         _uow.Repository<Team>().Update(team);
         // Note Hùng (phần 3, mục 4): báo cho đội trưởng mới (kênh IN_APP, người bật email nhận thêm email).
-        await _uow.Repository<Notification>().AddAsync(new Notification
-        {
-            AccountId = newCaptainAccountId, NotificationType = "SYSTEM", Title = "Bạn đã trở thành đội trưởng",
-            Body = $"Bạn được chuyển quyền đội trưởng đội {team.Name}. Từ giờ bạn quản lý thành viên và đăng ký giải cho đội.",
-            LinkUrl = "/team/roster.html?id=" + teamId, Channel = "IN_APP", IsRead = false, SentAt = DateTime.UtcNow
-        });
+        await AddNotificationAsync(newCaptainAccountId, "Bạn đã trở thành đội trưởng",
+            $"Bạn được chuyển quyền đội trưởng đội {team.Name}. Từ giờ bạn quản lý thành viên và đăng ký giải cho đội.",
+            "/team/roster.html?id=" + teamId);
         await _uow.SaveChangesAsync();
         return Result.Success("Đã chuyển quyền đội trưởng. Đội trưởng mới đã nhận thông báo.");
     }
@@ -717,10 +711,9 @@ public class TeamService : ITeamService
         if (team.CaptainAccountId == accountId)
             return Result.Failure("Đội trưởng phải chuyển quyền hoặc giải tán đội trước khi rời.");
         if (await IsRosterLockedAsync(teamId))
-            return Result.Failure("Đội hình đang bị khóa vì đội có giải đã chốt nhánh hoặc đang thi đấu. Vui lòng liên hệ BTC/Trọng tài.");
+            return Result.Failure(RosterLockedMessage + " Vui lòng liên hệ BTC/Trọng tài.");
 
-        var m = await _uow.Repository<TeamMember>().Query()
-            .FirstOrDefaultAsync(x => x.TeamId == teamId && x.AccountId == accountId && x.Status == "ACTIVE");
+        var m = await FindMemberAsync(teamId, accountId, "ACTIVE");
         if (m is null) return Result.Failure("Bạn không thuộc đội này.");
 
         m.Status = "LEFT"; m.LeftAt = DateTime.UtcNow;
@@ -730,26 +723,66 @@ public class TeamService : ITeamService
     }
 
     // ===== TEAM-08: Giải tán đội =====
+    // Đội chuyển DISBANDED (giữ lịch sử thi đấu), mọi thành viên rời đội, mã mời bị thu hồi. Lời mời / đơn ứng tuyển
+    // còn chờ và tin tuyển người đang mở của đội cũng đóng luôn — trước 22/12 chúng treo mãi ở phía tuyển thủ.
     public async Task<Result> DisbandTeamAsync(int teamId, int captainAccountId)
     {
-        var team = await _uow.Repository<Team>().GetByIdAsync(teamId);
-        if (team is null) return Result.Failure("Không tìm thấy đội.");
-        if (team.CaptainAccountId != captainAccountId) return Result.Failure("Chỉ đội trưởng được giải tán đội.");
+        var (team, error) = await LoadTeamAsCaptainAsync(teamId, captainAccountId, "Chỉ đội trưởng được giải tán đội.", requireUnlocked: false);
+        if (team is null) return Result.Failure(error!);
         if (team.Status == "DISBANDED") return Result.Failure("Đội đã được giải tán.");
         if (await IsInUnfinishedTournamentAsync(teamId))
             return Result.Failure("Không thể giải tán: đội đang tham gia một giải chưa kết thúc.");
 
+        var now = DateTime.UtcNow;
         team.Status = "DISBANDED";
         team.InviteCode = null; team.InviteExpiresAt = null;
         _uow.Repository<Team>().Update(team);
 
-        var actives = await _uow.Repository<TeamMember>().Query()
+        var members = await _uow.Repository<TeamMember>().Query()
             .Where(m => m.TeamId == teamId && m.Status == "ACTIVE").ToListAsync();
-        foreach (var m in actives) { m.Status = "LEFT"; m.LeftAt = DateTime.UtcNow; _uow.Repository<TeamMember>().Update(m); }
+        foreach (var m in members)
+        {
+            m.Status = "LEFT"; m.LeftAt = now;
+            _uow.Repository<TeamMember>().Update(m);
+        }
+        await RejectPendingAsync(teamId);
+        await CloseOpenPostsAsync(teamId);
 
         await _uow.SaveChangesAsync();
         return Result.Success("Đã giải tán đội. Lịch sử thi đấu được giữ lại.");
     }
+
+    // Đội vừa ĐỦ quân số theo luật thì không nhận thêm ai được nữa: đóng tin tuyển người đang mở và từ chối các đơn ứng
+    // tuyển / lời mời còn chờ. Gọi SAU khi đã lưu người mới vào đội. Cùng luật với RecruitmentService.ReviewApplicationAsync —
+    // trước 22/12 chỉ đường duyệt bên đó đóng tin; vào bằng mã, nhận lời mời hay duyệt ở trang Đội hình thì tin vẫn mở.
+    private async Task CloseRecruitmentIfFullAsync(int teamId, int gameId)
+    {
+        if (await PickFreeSlotAsync(teamId, gameId) is not null) return;   // còn suất: giữ nguyên
+        var changed = await RejectPendingAsync(teamId) + await CloseOpenPostsAsync(teamId);
+        if (changed > 0) await _uow.SaveChangesAsync();
+    }
+
+    // Lời mời / đơn ứng tuyển còn chờ của đội → REJECTED (giữ dòng làm lịch sử). Trả về số dòng đổi.
+    private async Task<int> RejectPendingAsync(int teamId)
+    {
+        var pending = await _uow.Repository<TeamMember>().Query()
+            .Where(m => m.TeamId == teamId && m.Status == "PENDING").ToListAsync();
+        foreach (var m in pending) { m.Status = "REJECTED"; _uow.Repository<TeamMember>().Update(m); }
+        return pending.Count;
+    }
+
+    // Tin tuyển người (LFP) đang mở của đội → CLOSED. Trả về số tin đã đóng.
+    private async Task<int> CloseOpenPostsAsync(int teamId)
+    {
+        var openPosts = await _uow.Repository<RecruitmentPost>().Query()
+            .Where(p => p.TeamId == teamId && p.Status == "OPEN").ToListAsync();
+        foreach (var p in openPosts) { p.Status = "CLOSED"; _uow.Repository<RecruitmentPost>().Update(p); }
+        return openPosts.Count;
+    }
+
+    private Task<TeamMember?> FindMemberAsync(int teamId, int accountId, string status)
+        => _uow.Repository<TeamMember>().Query()
+            .FirstOrDefaultAsync(x => x.TeamId == teamId && x.AccountId == accountId && x.Status == status);
 
     public async Task<bool> IsActiveMemberAsync(int teamId, int accountId)
         => await _uow.Repository<TeamMember>().AnyAsync(m => m.TeamId == teamId && m.AccountId == accountId && m.Status == "ACTIVE");
@@ -798,6 +831,46 @@ public class TeamService : ITeamService
     }
 
     // ===== Helpers =====
+
+    private const string RosterLockedMessage = "Đội hình đang bị khóa vì đội có giải đã chốt nhánh hoặc đang thi đấu.";
+
+    // Bước đầu của mọi thao tác đội trưởng: tìm đội → người gọi phải là đội trưởng → (tùy) đội hình chưa bị khóa.
+    // Trả về câu lỗi tiếng Việt (null = qua hết). notCaptainMessage khác nhau theo thao tác ("được duyệt đơn", ...).
+    private async Task<(Team? Team, string? Error)> LoadTeamAsCaptainAsync(int teamId, int captainAccountId,
+        string notCaptainMessage, bool requireUnlocked = true)
+    {
+        var team = await _uow.Repository<Team>().GetByIdAsync(teamId);
+        if (team is null) return (null, "Không tìm thấy đội.");
+        if (team.CaptainAccountId != captainAccountId) return (null, notCaptainMessage);
+        if (requireUnlocked && await IsRosterLockedAsync(teamId)) return (null, RosterLockedMessage);
+        return (team, null);
+    }
+
+    // Suất cho người mới vào đội theo luật tựa game: còn chỗ chính thức thì chính thức, hết thì dự bị.
+    // null = đội đã đủ người. Dùng chung cho nhận lời mời, vào bằng mã và duyệt đơn ứng tuyển.
+    private async Task<string?> PickFreeSlotAsync(int teamId, int gameId)
+    {
+        var game = await _uow.Repository<Game>().GetByIdAsync(gameId);
+        if (game is null) return null;
+        var (starters, subs) = await CountSlotsAsync(teamId);
+        if (starters < game.MaxStarters) return "STARTER";
+        if (subs < game.MaxSubstitutes) return "SUBSTITUTE";
+        return null;
+    }
+
+    private Task AddNotificationAsync(int accountId, string title, string body, string linkUrl)
+        => _uow.Repository<Notification>().AddAsync(new Notification
+        {
+            AccountId = accountId,
+            NotificationType = "SYSTEM",
+            Title = title,
+            Body = body,
+            LinkUrl = linkUrl,
+            Channel = "IN_APP",
+            IsRead = false,
+            SentAt = DateTime.UtcNow
+        });
+
     private async Task<List<TeamMemberDto>> LoadMembersAsync(int teamId, int captainAccountId)
     {
         var members = await _uow.Repository<TeamMember>().Query()

@@ -14,7 +14,9 @@
             Ui.clearFieldErrors(form);
             var code = form.querySelector('#Code').value.trim().toUpperCase();
             if (!code) { Ui.applyFieldErrors(form, { Code: 'Vui lòng nhập mã mời.' }); return; }
-            if (!/^[A-Z0-9]{4,40}$/.test(code)) { Ui.applyFieldErrors(form, { Code: 'Mã mời chỉ gồm chữ cái không dấu và chữ số.' }); return; }
+            // Hai lỗi khác nhau thì báo khác nhau: "ABC" là sai độ dài chứ không phải sai ký tự. Mã mời luôn 8 ký tự (BR-TEAM-04).
+            if (!/^[A-Z0-9]+$/.test(code)) { Ui.applyFieldErrors(form, { Code: 'Mã mời chỉ gồm chữ cái không dấu và chữ số.' }); return; }
+            if (code.length !== 8) { Ui.applyFieldErrors(form, { Code: 'Mã mời gồm đúng 8 ký tự. Hãy kiểm tra lại mã đội trưởng gửi.' }); return; }
             var submit = form.querySelector('button[type="submit"]');
             submit.disabled = true;
             try {

@@ -136,7 +136,13 @@
     // Kiểm tra nhẹ cho widget trên header: không chuyển hướng. Trả về user hoặc null.
     // Token đang nhớ (sessionStorage) có thể đã hết hạn từ lần trước — nếu /api/me báo 401 thì
     // refresh rồi thử lại đúng 1 lần, giống apiFetch, thay vì vội kết luận "chưa đăng nhập".
+    // 22/12: máy chủ / cơ sở dữ liệu tạm mất (lỗi mạng hoặc 5xx) KHÔNG có nghĩa là chưa đăng nhập. Trước đây mọi lỗi
+    // đều trả null nên trang bắt đăng nhập đẩy người dùng về trang Đăng nhập dù phiên vẫn còn. Nay ghi lại để
+    // Ui.requireAuth báo mất kết nối và tự tải lại.
+    let meUnavailable = false;
+    function isUnavailable(status) { return !status || status >= 500; }
     async function tryGetMe() {
+        meUnavailable = false;
         const callMe = () => nativeFetch(API_BASE + '/api/me', {
             credentials: 'include',
             headers: accessToken ? { Authorization: 'Bearer ' + accessToken } : {},
@@ -148,11 +154,11 @@
                 await refresh();
                 res = await callMe();
             }
-            if (!res.ok) return null;
+            if (!res.ok) { meUnavailable = isUnavailable(res.status); return null; }
             const me = await res.json();
             setUser(me);
             return me;
-        } catch (e) { return null; }
+        } catch (e) { meUnavailable = isUnavailable(e && e.status); return null; }
     }
 
     // Đăng xuất phiên của tab này: tab có phiên riêng chỉ đăng xuất tab đó (các tab/tài khoản khác giữ nguyên);
@@ -168,6 +174,7 @@
 
     window.Auth = {
         API_BASE, setAccessToken, getAccessToken, setUser, getUser,
-        refresh, apiFetch, requireAuth, tryGetMe, logout, loginTabId, beginSession, isTabSession: function () { return !!tabId(); }
+        refresh, apiFetch, requireAuth, tryGetMe, logout, loginTabId, beginSession, isTabSession: function () { return !!tabId(); },
+        serverUnavailable: function () { return meUnavailable; }
     };
 })();

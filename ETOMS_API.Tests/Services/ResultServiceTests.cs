@@ -124,6 +124,18 @@ public class ResultServiceTests : IDisposable
         Assert.Equal("Vui lòng đính kèm ảnh hoặc file minh chứng.", r.Message);
     }
 
+    // Báo tỉ số chung cuộc hòa (không gửi từng ván): không xác định được đội thắng.
+    [Fact]
+    public async Task Submit_TieScoreWithoutGames_Rejected()
+    {
+        var m = NewMatch();
+        var before = _t.Snapshot();
+        var r = await _svc.SubmitReportAsync(m.MatchId, _capA.AccountId, Score(1, 1), Evidence);
+        Assert.Equal(before, _t.Snapshot());
+        Assert.Equal(ResultService.TieMessage, r.Message);
+        Assert.Equal(new[] { ResultService.TieMessage }, r.FieldErrors!["MyScore"]);
+    }
+
     [Fact]
     public async Task Submit_SecondTimeSameTeam_Rejected()
     {

@@ -76,7 +76,7 @@ public class MatchEvidenceDto
 public class AuditTrailEventDto
 {
     public DateTime At { get; set; }
-    public string Kind { get; set; } = string.Empty; // AUTO_VERIFY | FLAGGED | FORCE_UPDATE | APPEAL
+    public string Kind { get; set; } = string.Empty; // AUTO_VERIFY | FLAGGED | DISPUTED | FORCE_UPDATE | APPEAL_PENDING (không có giờ) | APPEAL
     public string Title { get; set; } = string.Empty;
     public string? Detail { get; set; }
     public string? ActorName { get; set; }

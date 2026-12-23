@@ -11,14 +11,9 @@
         return order.map(function (k) { return { key: k, items: map[k] }; });
     }
 
-    function pad2(n) { return String(n).padStart(2, '0'); }
-    function fmtDateTime(iso) {
-        var d = Ui.parseUtc(iso);
-        return pad2(d.getDate()) + '/' + pad2(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
-    }
-    function formatLabel(fmt) {
-        return fmt === 'ROUND_ROBIN' ? 'Thể thức vòng tròn' : fmt === 'DOUBLE_ELIMINATION' ? 'Loại kép' : 'Loại trực tiếp';
-    }
+    // Cùng tên thể thức với các trang khác (trước 23/12 giải Vòng bảng rồi loại trực tiếp bị ghi "Loại trực tiếp").
+    var FORMAT_LABEL = { SINGLE_ELIMINATION: 'Loại trực tiếp', DOUBLE_ELIMINATION: 'Loại kép', ROUND_ROBIN: 'Vòng tròn', HYBRID: 'Vòng bảng rồi loại trực tiếp' };
+    function formatLabel(fmt) { return FORMAT_LABEL[fmt] || 'Loại trực tiếp'; }
 
     function manualRowHtml(t, idx) {
         return '<div class="manual-row d-flex align-items-center gap-2" data-team="' + t.teamId + '" style="background:var(--panel-2);border-radius:10px;padding:9px 12px">' +
@@ -179,81 +174,72 @@
         }).join('') + '</div>';
     }
 
-    function render(tree, teams) {
-        var root = document.getElementById('manage-root');
-        var lockedBadge = tree.isLocked
-            ? '<span class="badge" style="background:var(--danger-bg);color:var(--danger-ink);margin-left:8px">Đã khóa ' + (tree.lockedAt ? fmtDateTime(tree.lockedAt) : '') + '</span>'
-            : '';
-
-        // Tiêu đề cố định trong HTML (menu của giải chèn ngay dưới) — chỉ điền chữ.
-        document.getElementById('page-title').textContent = tree.tournamentName;
-        document.getElementById('page-sub').innerHTML = Ui.escapeHtml(formatLabel(tree.format) + ' · ' + tree.approvedTeamCount + ' đội đã duyệt') + lockedBadge;
-
-        var html =
-            '<div class="btn-row mb-4">' +
+    // Hàng nút trên cùng: việc BTC làm tiếp theo tùy trạng thái nhánh (chưa khóa: đổi chỗ đội; đã khóa: xếp lịch).
+    function toolbarHtml(tree) {
+        return '<div class="btn-row mb-4">' +
             // Tiêu chí phân định khi bằng điểm (BRK-07) chỉ dùng cho bảng điểm: vòng tròn / vòng bảng.
             (tree.format === 'ROUND_ROBIN' || tree.format === 'HYBRID'
                 ? '<a class="btn btn-ghost" href="/bracket/tiebreaker.html?id=' + tree.tournamentId + '">Tiêu chí phân định (khi bằng điểm)</a>' : '') +
             (tree.hasBracket && !tree.isLocked ? '<a class="btn btn-primary" href="/tournament/bracket.html?id=' + tree.tournamentId + '">Đổi chỗ đội (kéo thả trên sơ đồ)</a>' : '') +
-            // Đã khóa thì việc tiếp theo của BTC là xếp lịch: đưa thẳng nút sang trang Lịch thi đấu.
             (tree.isLocked ? '<a class="btn btn-primary" href="/tournament/schedule.html?id=' + tree.tournamentId + '">Tiếp theo: Xếp lịch thi đấu →</a>' : '') +
             (tree.canUnlock ? '<button type="button" class="btn btn-ghost" id="unlock-btn">Mở khóa nhánh</button>' : '') +
-            '</div>' +
-            (!tree.isLocked ? generateFormHtml(tree, teams) : '') +
-            bracketContentHtml(tree);
+            '</div>';
+    }
 
-        root.innerHTML = html;
-
+    // Vẽ sơ đồ vào các khung bracketContentHtml vừa tạo: cây loại trực tiếp, hoặc Loại kép (cây nhánh thắng + cột nhánh thua / chung kết tổng).
+    function drawBracketPictures(tree) {
+        var inStage = function (no) { return tree.matches.filter(function (m) { return m.stageType === 'KNOCKOUT' && m.stageNo === no; }); };
         var knockoutRoot = document.getElementById('knockout-tree');
         if (knockoutRoot) renderBracketTree(knockoutRoot, tree.matches.filter(function (m) { return m.stageType === 'KNOCKOUT'; }));
         var deWinners = document.getElementById('de-winners');
         if (deWinners) {
-            var inStage = function (no) { return tree.matches.filter(function (m) { return m.stageType === 'KNOCKOUT' && m.stageNo === no; }); };
             renderBracketTree(deWinners, inStage(1));
             renderRoundColumns(document.getElementById('de-losers'), inStage(2));
             renderRoundColumns(document.getElementById('de-grand'), inStage(3));
         }
+    }
 
-        var seedSelect = document.getElementById('seedingMethod');
-        if (seedSelect) {
-            seedSelect.addEventListener('change', function () {
-                document.getElementById('manualBox').style.display = seedSelect.value === 'MANUAL' ? 'block' : 'none';
-                var ep = document.getElementById('eloPanel'); if (ep) ep.open = seedSelect.value === 'RANDOM_DRAW';
-            });
-            wireManualList(document.getElementById('manualList'));
-        }
+    function render(tree, teams) {
+        // Tiêu đề cố định trong HTML (menu của giải chèn ngay dưới) — chỉ điền chữ.
+        document.getElementById('page-title').textContent = tree.tournamentName;
+        document.getElementById('page-sub').innerHTML = Ui.escapeHtml(formatLabel(tree.format) + ' · ' + tree.approvedTeamCount + ' đội đã duyệt') +
+            (tree.isLocked ? '<span class="badge" style="background:var(--danger-bg);color:var(--danger-ink);margin-left:8px">Đã khóa ' +
+                (tree.lockedAt ? Ui.escapeHtml(Ui.fmtDateTime(tree.lockedAt)) : '') + '</span>' : '');
 
-        var genForm = document.getElementById('generate-form');
-        if (genForm) {
-            genForm.addEventListener('submit', async function (e) {
-                e.preventDefault();
-                var method = seedSelect.value;
-                var manualOrder = null;
-                if (method === 'MANUAL') {
-                    manualOrder = Array.from(document.querySelectorAll('#manualList .manual-row')).map(function (r) { return parseInt(r.dataset.team, 10); });
-                }
-                await runOnce(genForm.querySelector('button[type=submit]'), 'Đang sinh nhánh…',
-                    function () { return Api.post('/api/tournaments/' + tournamentId + '/bracket/generate', { SeedingMethod: method, ManualOrder: manualOrder }); });
-            });
-        }
+        document.getElementById('manage-root').innerHTML = toolbarHtml(tree) + (!tree.isLocked ? generateFormHtml(tree, teams) : '') + bracketContentHtml(tree);
+        drawBracketPictures(tree);
+        if (document.getElementById('manualList')) wireManualList(document.getElementById('manualList'));
+    }
 
-        var lockBtn = document.getElementById('lock-btn');
-        if (lockBtn) {
-            lockBtn.addEventListener('click', async function () {
-                var ok = await window.etomsConfirm('Khóa nhánh đấu? Sau khi khóa, khách xem được nhánh, đội hình các đội bị khóa và cổng đăng ký đóng. Vẫn mở khóa lại được nếu chưa có trận nào bắt đầu.');
-                if (!ok) return;
-                await runOnce(lockBtn, 'Đang khóa…', function () { return Api.post('/api/tournaments/' + tournamentId + '/bracket/lock'); });
-            });
-        }
+    // ===== Thao tác (một bộ nghe trên khung trang, gắn một lần) =====
 
-        var unlockBtn = document.getElementById('unlock-btn');
-        if (unlockBtn) {
-            unlockBtn.addEventListener('click', async function () {
-                var ok = await window.etomsConfirm('Mở khóa nhánh đấu? Khách sẽ không xem được nhánh cho tới khi khóa lại.');
-                if (!ok) return;
-                await runOnce(unlockBtn, 'Đang mở khóa…', function () { return Api.post('/api/tournaments/' + tournamentId + '/bracket/unlock'); });
-            });
-        }
+    function onSeedingChange(e) {
+        if (e.target.id !== 'seedingMethod') return;
+        document.getElementById('manualBox').style.display = e.target.value === 'MANUAL' ? 'block' : 'none';
+        var ep = document.getElementById('eloPanel'); if (ep) ep.open = e.target.value === 'RANDOM_DRAW';
+    }
+
+    async function onGenerate(e) {
+        if (e.target.id !== 'generate-form') return;
+        e.preventDefault();
+        var method = document.getElementById('seedingMethod').value;
+        var manualOrder = method === 'MANUAL'
+            ? Array.from(document.querySelectorAll('#manualList .manual-row')).map(function (r) { return parseInt(r.dataset.team, 10); })
+            : null;
+        await runOnce(e.target.querySelector('button[type=submit]'), 'Đang sinh nhánh…',
+            function () { return Api.post('/api/tournaments/' + tournamentId + '/bracket/generate', { SeedingMethod: method, ManualOrder: manualOrder }); });
+    }
+
+    async function onLockButtons(e) {
+        var btn = e.target.closest('#lock-btn, #unlock-btn');
+        if (!btn) return;
+        var lock = btn.id === 'lock-btn';
+        var ok = await window.etomsConfirm(lock
+            ? 'Khóa nhánh đấu? Sau khi khóa, khách xem được nhánh, đội hình các đội bị khóa và cổng đăng ký đóng. Vẫn mở khóa lại được nếu chưa có trận nào bắt đầu.'
+            : 'Mở khóa nhánh đấu? Khách sẽ không xem được nhánh cho tới khi khóa lại.');
+        if (!ok) return;
+        await runOnce(btn, lock ? 'Đang khóa…' : 'Đang mở khóa…',
+            function () { return Api.post('/api/tournaments/' + tournamentId + '/bracket/' + (lock ? 'lock' : 'unlock')); });
     }
 
     // Khóa nút suốt lúc gửi + tải lại cây (bấm liên tục không gửi thêm yêu cầu). Thành công thì load() vẽ lại
@@ -296,7 +282,12 @@
         if (!tournamentId) { document.getElementById('manage-root').innerHTML = '<div class="card-etoms"><div class="empty"><h3>Thiếu mã giải</h3></div></div>'; return; }
         var me = await Ui.requireAuth();
         if (!me) return;
+        var root = document.getElementById('manage-root');
+        root.addEventListener('change', onSeedingChange);
+        root.addEventListener('submit', onGenerate);
+        root.addEventListener('click', onLockButtons);
         await load();
-        if (window.EtomsLive) EtomsLive.watch(null, load, { guard: '#manage-root' });   // Thời gian thực (04/12): dữ liệu đổi ở nơi khác thì tự vẽ lại, không phải tải lại trang.
+        // Thời gian thực: đội được duyệt / rút, trận có kết quả… thì tự vẽ lại. Đang chọn cách xếp hạt giống / sắp tay thì chờ.
+        if (window.EtomsLive) EtomsLive.watch(null, load, { guard: '#manage-root' });
     });
 })();

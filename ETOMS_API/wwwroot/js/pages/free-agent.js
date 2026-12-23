@@ -19,21 +19,38 @@
 
     // Đội mình làm đội trưởng (theo tựa game) — để hiện nút "Mời vào đội" trên tin tìm đội cùng game.
     var captainTeamByGame = {};
+    // Đội mình đang ở (theo tựa game, mỗi game tối đa một đội) — tin tuyển của chính đội mình / cùng game thì không hiện "Ứng tuyển".
+    var myTeamByGame = {};
     // Đội mình đã nộp đơn ứng tuyển và đang chờ — tin của đội đó hiện "Đã ứng tuyển" thay cho nút.
     var appliedTeamIds = {};
 
     async function loadMyApplications() {
         if (!me || me.role !== 'PLAYER') return;
         try {
-            (await Api.get('/api/Recruitment/my-applications') || []).forEach(function (a) { appliedTeamIds[a.teamId] = true; });
+            var fresh = {};
+            (await Api.get('/api/Recruitment/my-applications') || []).forEach(function (a) { fresh[a.teamId] = true; });
+            appliedTeamIds = fresh;   // gán lại cả bộ: đơn đã được duyệt / từ chối / rút thì nút "Ứng tuyển" hiện lại
         } catch (e) { /* không tải được thì vẫn hiện nút; máy chủ chặn nộp trùng */ }
+    }
+
+    // Các đội mình đang ở → myTeamByGame, captainTeamByGame. Trả về danh sách đội mình làm đội trưởng.
+    async function loadMyTeams() {
+        var all = await Api.get('/api/teams/my-teams') || [];
+        var mine = {}, captain = {};
+        all.forEach(function (t) {
+            if (!t.gameId) return;
+            mine[t.gameId] = t;
+            if (t.isCaptain) captain[t.gameId] = t;
+        });
+        myTeamByGame = mine;
+        captainTeamByGame = captain;
+        return all.filter(function (t) { return t.isCaptain; });
     }
 
     async function loadSelectOptions() {
         // LFP: chỉ đội mình làm ĐỘI TRƯỞNG mới được đăng tin tuyển (FA-01).
         try {
-            var teams = (await Api.get('/api/teams/my-teams')).filter(function (t) { return t.isCaptain; });
-            teams.forEach(function (t) { if (t.gameId) captainTeamByGame[t.gameId] = t; });
+            var teams = await loadMyTeams();
             if (teams.length > 0) {
                 document.getElementById('lfpTeamId').innerHTML = '<option value="">-- Chọn đội --</option>' + teams.map(function (t) {
                     return '<option value="' + t.teamId + '">' + Ui.escapeHtml(t.name) + ' [' + Ui.escapeHtml(t.tag) + '] · ' + Ui.escapeHtml(t.gameTitle) + '</option>';
@@ -67,9 +84,10 @@
     }
 
     // Bảng tin theo loại (LFP / LFT), mỗi loại một khung riêng.
-    async function loadBoard(type) {
+    // quiet = cập nhật thời gian thực: giữ bảng cũ tới khi có dữ liệu mới (không chớp dòng "Đang tải").
+    async function loadBoard(type, quiet) {
         var container = document.getElementById(type === 'LFP' ? 'board-lfp' : 'board-lft');
-        container.innerHTML = '<div class="empty"><h3>Đang tải bảng tin...</h3></div>';
+        if (!quiet) container.innerHTML = '<div class="empty"><h3>Đang tải bảng tin...</h3></div>';
         try {
             var res = await Api.get('/api/Recruitment/board?PostType=' + type + '&PageIndex=1&PageSize=20');
             var items = res.data || [];
@@ -115,6 +133,10 @@
     function actionButton(type, item, canApply) {
         if (!me || Number(item.authorAccountId) === Number(me.userId)) return '';
         if (type === 'LFP' && canApply) {
+            // Đã ở trong đội này, hoặc đã có đội khác cùng tựa game (BR-TEAM-01): máy chủ sẽ từ chối, nên nói rõ thay vì hiện nút.
+            var mineInGame = myTeamByGame[item.gameId];
+            if (mineInGame && Number(mineInGame.teamId) === Number(item.teamId)) return '<span class="badge badge-soft">Đội của bạn</span>';
+            if (mineInGame) return '<span class="hint fa-why">Bạn đã ở đội ' + Ui.escapeHtml(mineInGame.name) + ' của ' + Ui.escapeHtml(item.gameTitle || 'tựa game này') + ' (mỗi tựa game chỉ ở một đội).</span>';
             return appliedTeamIds[item.teamId]
                 ? '<span class="badge badge-soft">Đã ứng tuyển · chờ duyệt</span>'
                 : '<button type="button" class="btn btn-primary" data-apply="' + Number(item.postId) + '">Ứng tuyển</button>';
@@ -253,5 +275,15 @@
 
         if (me.role === 'PLAYER') await Promise.all([loadSelectOptions(), loadMyApplications()]);
         await Promise.all([loadBoard('LFP'), loadBoard('LFT')]);
+
+        // Thời gian thực: có tin mới / tin bị đóng (RecruitmentPost) hoặc đơn ứng tuyển của mình được duyệt, từ chối
+        // (TeamMember) thì hai bảng tin tự vẽ lại, không cần F5. Form đăng tin không bị đụng tới.
+        if (window.EtomsLive) EtomsLive.watch(['recruitmentpost:*', 'teammember:*'], async function () {
+            if (me.role === 'PLAYER') {
+                try { await loadMyTeams(); } catch (e) { /* giữ dữ liệu cũ */ }
+                await loadMyApplications();
+            }
+            await Promise.all([loadBoard('LFP', true), loadBoard('LFT', true)]);
+        });
     });
 })();

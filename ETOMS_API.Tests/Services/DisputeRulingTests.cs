@@ -378,6 +378,63 @@ public class DisputeRulingTests : IDisposable
         Assert.True(await _t.Db.AuditLogs.AnyAsync(a => a.ActionType == "APPEAL_DECISION" && a.AfterValue == "AppealStatus=REJECTED"));
     }
 
+    // ===== GetAuditTrailAsync: lịch sử phán quyết khi có khiếu nại =====
+
+    [Fact]
+    public async Task History_AppealPending_RulingStillShownThenPendingAppeal()
+    {
+        var id = await Appealed();
+
+        var trail = await _svc.GetAuditTrailAsync(_semi.MatchId, _capA.AccountId);
+
+        var kinds = trail!.Events.Select(e => e.Kind).ToList();
+        Assert.Equal(new[] { "DISPUTED", "FORCE_UPDATE", "APPEAL_PENDING" }, kinds.Where(k => k != "AUTO_VERIFY"));
+        Assert.Equal("Phán quyết VAR: 2-1", trail.Events.Single(e => e.Kind == "FORCE_UPDATE").Title);
+        Assert.Equal("Ảnh ván 3 cho thấy đội B thắng", trail.Events.Single(e => e.Kind == "APPEAL_PENDING").Detail);
+        Assert.Null(trail.AppealableDisputeId);   // đã khiếu nại thì hết form khiếu nại
+    }
+
+    [Fact]
+    public async Task History_AppealRejected_DecisionAfterRuling()
+    {
+        var id = await Appealed();
+        await _svc.DecideAppealAsync(id, _organizer.AccountId, new AppealDecisionRequest { Upheld = false, OutcomeNote = "Ảnh ván 3 không rõ tên đội" });
+        _t.Forget();
+
+        var trail = await _svc.GetAuditTrailAsync(_semi.MatchId, _capB.AccountId);
+
+        var kinds = trail!.Events.Select(e => e.Kind).Where(k => k != "AUTO_VERIFY").ToList();
+        Assert.Equal(new[] { "DISPUTED", "FORCE_UPDATE", "APPEAL" }, kinds);
+        var decision = trail.Events.Single(e => e.Kind == "APPEAL");
+        Assert.Equal(("Khiếu nại bị bác", "Ảnh ván 3 không rõ tên đội"), (decision.Title, decision.Detail));
+        Assert.True(decision.At >= trail.Events.Single(e => e.Kind == "FORCE_UPDATE").At);
+        Assert.False(trail.CanAppeal);
+    }
+
+    [Fact]
+    public async Task Rule_WhileAppealPending_RejectedAndRulingKept()
+    {
+        var id = await Appealed();
+
+        await AssertRejected(() => _svc.ForceUpdateAsync(id, _organizer.AccountId, new ForceUpdateRequest { GameWinners = "B,B,A", Reason = Reason }),
+            ResultService.AppealPendingMessage, 409);
+        var d = LoadDispute(id);
+        Assert.Equal(("UNDER_REVIEW", "PENDING", (int?)2, (int?)1), (d.Status, d.AppealStatus, d.FinalScoreA, d.FinalScoreB));
+        Assert.False((await _svc.GetDisputeDetailAsync(id, _organizer.AccountId))!.CanRule);
+    }
+
+    [Fact]
+    public async Task DecideAppeal_Twice_SecondRejected()
+    {
+        var id = await Appealed();
+        await _svc.DecideAppealAsync(id, _organizer.AccountId, new AppealDecisionRequest { Upheld = false, OutcomeNote = "Ảnh ván 3 không rõ tên đội" });
+        _t.Forget();
+
+        await AssertRejected(() => _svc.DecideAppealAsync(id, _organizer.AccountId, new AppealDecisionRequest { Upheld = true, NewScoreA = 1, NewScoreB = 2, OutcomeNote = "Xem lại thì đội B thắng" }),
+            "Không có khiếu nại nào đang chờ xử lý.");
+        Assert.Equal(_a.TeamId, Reload(_semi).WinnerTeamId);
+    }
+
     [Fact]
     public async Task DecideAppeal_Uphold_NewScoreAppliedAndWinnerChanged()
     {
@@ -392,6 +449,32 @@ public class DisputeRulingTests : IDisposable
         var d = LoadDispute(id);
         Assert.Equal(("CLOSED", "ACCEPTED"), (d.Status, d.AppealStatus));
         Assert.Equal("[Khiếu nại được chấp nhận] Ảnh gốc ván 3 xác nhận đội B thắng", d.RulingReason);
+    }
+
+    // BR-RES-08: trận đã xác nhận phải có đội thắng — tỉ số hòa trước đây âm thầm cho đội B thắng.
+    [Fact]
+    public async Task Rule_TieScore_Rejected()
+    {
+        var id = await DisputeUnderReview(Score(2, 0), Score(2, 1));
+        await AssertRejected(() => _svc.ForceUpdateAsync(id, _organizer.AccountId, new ForceUpdateRequest { ScoreA = 1, ScoreB = 1, Reason = Reason }),
+            ResultService.TieMessage);
+    }
+
+    [Fact]
+    public async Task Rule_VoidWithZeroScores_StillAllowed()
+    {
+        var id = await DisputeUnderReview();
+        var r = await _svc.ForceUpdateAsync(id, _organizer.AccountId, new ForceUpdateRequest { ScoreA = 0, ScoreB = 0, IsVoid = true, Reason = Reason });
+        Assert.True(r.IsSuccess);
+        Assert.Equal("CANCELLED", Reload(_semi).Status);
+    }
+
+    [Fact]
+    public async Task DecideAppeal_UpholdWithTieScore_Rejected()
+    {
+        var id = await Appealed();
+        await AssertRejected(() => _svc.DecideAppealAsync(id, _organizer.AccountId, new AppealDecisionRequest { Upheld = true, OutcomeNote = "Chấp nhận khiếu nại", NewScoreA = 1, NewScoreB = 1 }),
+            ResultService.TieMessage);
     }
 
     [Fact]

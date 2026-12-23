@@ -161,6 +161,6 @@
 
         search(page, false);
         // Thời gian thực (04/12): giải mới công khai / đổi trạng thái / thêm đội đăng ký thì danh sách tự cập nhật.
-        if (window.EtomsLive) EtomsLive.watch(['tournament:*', 'tournamentregistration:*'], function () { return search(readUrl(), false, true); }, { min: 8000 });
+        if (window.EtomsLive) EtomsLive.watch(['tournament:*', 'registration:*'], function () { return search(readUrl(), false, true); }, { min: 8000 });
     });
 })();

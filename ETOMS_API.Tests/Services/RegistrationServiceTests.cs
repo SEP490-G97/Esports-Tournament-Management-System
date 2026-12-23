@@ -301,4 +301,144 @@ public class RegistrationServiceTests : IDisposable
         Assert.Equal("DRAFT", (await _t.Db.Registrations.SingleAsync()).Status);
         Assert.False(await _t.Db.Notifications.AnyAsync(n => n.AccountId == _organizer.AccountId));
     }
+
+    // ===== Bổ sung 23/12 (luồng 3): các nhánh của CreateAsync chưa có test =====
+
+    // Bản nháp rồi gửi thật: dùng lại đúng dòng nháp (không sinh đơn thứ hai), chuyển PENDING và báo Ban tổ chức.
+    [Fact]
+    public async Task Create_DraftThenSubmit_SameRowBecomesPending()
+    {
+        await Submit(FullLineup(accept: false, draft: true));
+        var r = await Submit(FullLineup());
+
+        Assert.Equal("Đã gửi đơn đăng ký, đang chờ ban tổ chức xét duyệt.", r.Message);
+        _t.Forget();
+        var reg = await _t.Db.Registrations.Include(x => x.RegistrationLineups).SingleAsync();
+        Assert.Equal(("PENDING", 4), (reg.Status, reg.RegistrationLineups.Count));
+        Assert.NotNull(reg.ConsentAt);
+        Assert.True(await _t.Db.Notifications.AnyAsync(n => n.AccountId == _organizer.AccountId && n.Title == "Đơn đăng ký mới"));
+    }
+
+    // Lưu nháp hai lần (đổi đội hình) vẫn chỉ một bản nháp, đội hình là bản mới nhất.
+    [Fact]
+    public async Task Create_SaveDraftTwice_LineupReplaced()
+    {
+        await Submit(FullLineup(accept: false, draft: true));
+        var r = await Submit(new CreateRegistrationRequest
+        {
+            TeamId = _team.TeamId, SaveAsDraft = true,
+            Lineup = [L(_cap, "STARTER"), L(_b, "STARTER"), L(_d, "STARTER")]
+        });
+
+        Assert.True(r.IsSuccess, r.Message);
+        _t.Forget();
+        var reg = await _t.Db.Registrations.Include(x => x.RegistrationLineups).SingleAsync();
+        Assert.Equal("DRAFT", reg.Status);
+        Assert.Equal(new[] { _cap.AccountId, _b.AccountId, _d.AccountId }.OrderBy(x => x),
+            reg.RegistrationLineups.Select(x => x.AccountId).OrderBy(x => x));
+        Assert.Equal(3, await _t.Db.RegistrationLineups.CountAsync());   // dòng cũ đã xóa, không để mồ côi
+    }
+
+    // Hàng chờ đánh số nối tiếp: đội vào sau nhận vị trí 2.
+    [Fact]
+    public async Task Create_SecondWaitlistedTeam_Position2()
+    {
+        var tour = OpenTournament(maxTeams: 1);
+        OtherTeamApproved(tour);
+        var first = _t.Team(_game, _t.Player("Đội trưởng chờ 1"), starters: [_t.Player("E"), _t.Player("F")]);
+        _t.Db.Registrations.Add(new Registration { TournamentId = tour.TournamentId, TeamId = first.TeamId, SubmittedByAccountId = first.CaptainAccountId, Status = "WAITLISTED", WaitlistPosition = 1, PaymentStatus = "UNPAID", FinalPlacement = "NONE" });
+        _t.Db.SaveChanges();
+
+        var r = await Submit(FullLineup(), tournamentId: tour.TournamentId);
+
+        Assert.Equal("Đội đã được thêm vào danh sách chờ.", r.Message);
+        _t.Forget();
+        Assert.Equal(2, (await _t.Db.Registrations.SingleAsync(x => x.TournamentId == tour.TournamentId && x.TeamId == _team.TeamId)).WaitlistPosition);
+        Assert.True(await _t.Db.Notifications.AnyAsync(n => n.AccountId == _cap.AccountId && n.Body!.Contains("vị trí chờ 2")));
+    }
+
+    // Trang xét duyệt của BTC: việc cần làm lên đầu — đơn chờ duyệt, rồi hàng chờ theo vị trí, rồi đơn đã xử lý;
+    // cùng nhóm thì theo giờ gửi. Đơn nháp không hiện.
+    [Fact]
+    public async Task OrganizerList_PendingFirst_ThenWaitlistByPosition_ThenOthers()
+    {
+        var t0 = DateTime.UtcNow.AddHours(-10);
+        void Add(string name, string status, int hoursAfter, int? position = null)
+        {
+            var team = _t.Team(_game, _t.Player("Đội trưởng " + name));
+            team.Name = name;
+            _t.Db.Registrations.Add(new Registration
+            {
+                TournamentId = _tour.TournamentId, TeamId = team.TeamId, SubmittedByAccountId = team.CaptainAccountId, Status = status,
+                WaitlistPosition = position, SubmittedAt = t0.AddHours(hoursAfter), PaymentStatus = "UNPAID", FinalPlacement = "NONE"
+            });
+        }
+        Add("Duyệt sớm", "APPROVED", 1);
+        Add("Chờ 2", "WAITLISTED", 2, position: 2);
+        Add("Nháp", "DRAFT", 3);
+        Add("Chờ duyệt muộn", "PENDING", 6);
+        Add("Chờ 1", "WAITLISTED", 4, position: 1);
+        Add("Chờ duyệt sớm", "PENDING", 5);
+        Add("Từ chối", "REJECTED", 0);
+        _t.Db.SaveChanges();
+
+        var r = await _svc.GetTournamentRegistrationsAsync(_tour.TournamentId, _organizer.AccountId, "ALL", null, CancellationToken.None);
+
+        Assert.Equal(["Chờ duyệt sớm", "Chờ duyệt muộn", "Chờ 1", "Chờ 2", "Từ chối", "Duyệt sớm"],
+            r.Data!.Registrations.Select(x => x.TeamName).ToArray());
+    }
+
+    [Fact]
+    public async Task Create_WrongPromotionCode_FieldError()
+    {
+        var before = _t.Snapshot();
+        var r = await Submit(FullLineup() with { PromotionLinkCode = "KHONGCO" });
+        Assert.Equal(before, _t.Snapshot());
+        Assert.Equal(["Mã cộng tác viên không hợp lệ cho giải đấu này."], r.FieldErrors![nameof(CreateRegistrationRequest.PromotionLinkCode)]);
+    }
+
+    // Tuyển thủ đã nằm trong đội hình đơn khác (còn hiệu lực) của cùng giải thì không được đăng ký lần nữa — vd vừa rời
+    // đội cũ đã đăng ký sang đội này.
+    [Fact]
+    public async Task Create_PlayerInOtherLiveRegistration_NamesListed()
+    {
+        var other = _t.Team(_game, _t.Player("Đội trưởng khác"));
+        var reg = new Registration { TournamentId = _tour.TournamentId, TeamId = other.TeamId, SubmittedByAccountId = other.CaptainAccountId, Status = "PENDING", PaymentStatus = "UNPAID", FinalPlacement = "NONE" };
+        reg.RegistrationLineups.Add(new RegistrationLineup { AccountId = _b.AccountId, Slot = "STARTER" });
+        _t.Db.Registrations.Add(reg);
+        _t.Db.SaveChanges();
+        var before = _t.Snapshot();
+
+        var r = await Submit(FullLineup());
+
+        Assert.Equal(before, _t.Snapshot());
+        Assert.Equal(["Tuyển thủ B đã có mặt trong đội hình đăng ký khác của giải này."], r.FieldErrors![nameof(CreateRegistrationRequest.Lineup)]);
+    }
+
+    [Fact]
+    public async Task Create_DisbandedTeam_Forbidden()
+    {
+        _team.Status = "DISBANDED"; _t.Db.SaveChanges();
+        var before = _t.Snapshot();
+        var r = await Submit(FullLineup());
+        Assert.Equal(before, _t.Snapshot());
+        Assert.Equal((403, "Bạn không phải đội trưởng của đội hợp lệ."), (r.StatusCode, r.Message));
+    }
+
+    // Đơn cũ đã rút / bị từ chối không chặn đơn mới (chỉ đơn CÒN HIỆU LỰC mới tính trùng).
+    [Theory]
+    [InlineData("WITHDRAWN")]
+    [InlineData("REJECTED")]
+    [InlineData("EXPIRED")]
+    public async Task Create_AfterClosedApplication_Allowed(string oldStatus)
+    {
+        _t.Db.Registrations.Add(new Registration { TournamentId = _tour.TournamentId, TeamId = _team.TeamId, SubmittedByAccountId = _cap.AccountId, Status = oldStatus, PaymentStatus = "UNPAID", FinalPlacement = "NONE" });
+        _t.Db.SaveChanges();
+
+        var r = await Submit(FullLineup());
+
+        Assert.True(r.IsSuccess, r.Message);
+        _t.Forget();
+        Assert.Equal(1, await _t.Db.Registrations.CountAsync(x => x.TeamId == _team.TeamId && x.Status == "PENDING"));
+    }
 }

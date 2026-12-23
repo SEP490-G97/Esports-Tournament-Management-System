@@ -84,7 +84,10 @@
             // Sĩ số kèm luật đội hình của tựa game (vd FC Online đấu 1v1: 1 chính thức, 0 dự bị).
             '<div class="col-6 col-md-3"><div class="stat-card h-100"><div class="label">Sĩ số</div><div class="num accent">' + team.memberCount +
                 '<span class="num-of">/' + (team.gameMaxStarters + team.gameMaxSubstitutes) + '</span></div><div class="sub">' +
-                (team.starterCount >= team.gameMinStarters ? 'đủ người thi đấu theo luật ' + Ui.escapeHtml(team.gameTitle) : '<span class="text-warn">thiếu người — cần ít nhất ' + team.gameMinStarters + ' chính thức</span>') + '</div></div></div>' +
+                // Đội đã giải tán thì không còn "thiếu người" — chỉ ghi trạng thái, không cảnh báo màu vàng.
+                (team.status !== 'ACTIVE' ? 'đội đã giải tán'
+                    : team.starterCount >= team.gameMinStarters ? 'đủ người thi đấu theo luật ' + Ui.escapeHtml(team.gameTitle)
+                    : '<span class="text-warn">thiếu người — cần ít nhất ' + team.gameMinStarters + ' chính thức</span>') + '</div></div></div>' +
             '<div class="col-6 col-md-3"><div class="stat-card h-100"><div class="label">Chính thức</div><div class="num">' + team.starterCount + '<span class="num-of">/' + team.gameMaxStarters + '</span></div><div class="sub">tối thiểu ' + team.gameMinStarters + ' người</div></div></div>' +
             '<div class="col-6 col-md-3"><div class="stat-card h-100"><div class="label">Dự bị</div><div class="num">' + team.subCount + '<span class="num-of">/' + team.gameMaxSubstitutes + '</span></div><div class="sub">' + (team.gameMaxSubstitutes === 0 ? 'tựa game không có dự bị' : 'tối đa ' + team.gameMaxSubstitutes + ' người') + '</div></div></div>' +
             '<div class="col-6 col-md-3"><div class="stat-card h-100"><div class="label">Trạng thái</div><div class="num" style="font-size:1.3rem;margin-top:14px">' + (team.status === 'ACTIVE' ? 'Hoạt động' : 'Giải tán') + '</div></div></div>' +

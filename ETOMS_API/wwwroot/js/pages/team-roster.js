@@ -122,8 +122,6 @@
             }
             Ui.showAlert(flash, 'success', res.message);
             await load();
-        // Thời gian thực (04/12): người khác đổi dữ liệu liên quan thì danh sách tự cập nhật, không phải tải lại trang.
-        if (window.EtomsLive) EtomsLive.watch(null, function () { load(); });
         } catch (err) {
             Ui.showAlert(flash, 'danger', err.message);
         }
@@ -135,5 +133,8 @@
         var me = await Ui.requireAuth();
         if (!me) return;
         await load();
+        // Thời gian thực: có người nhận lời mời / gia nhập bằng mã / rời đội thì danh sách tự cập nhật, không cần F5.
+        // Đăng ký MỘT lần khi mở trang (trước đây nằm trong handleAction nên chỉ chạy sau khi bấm nút, lại đăng ký trùng).
+        if (window.EtomsLive) EtomsLive.watch(null, function () { load(); });
     });
 })();

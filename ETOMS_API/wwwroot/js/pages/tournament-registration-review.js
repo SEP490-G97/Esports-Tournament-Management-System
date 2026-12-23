@@ -74,7 +74,9 @@
         });
     }
 
-    function render(items, summary) {
+    var pagerState = {};   // trang số đang xem — giữ khi tự cập nhật / sau khi duyệt, đổi bộ lọc thì về trang 1
+    function render(items, summary, keepPage) {
+        if (!keepPage) pagerState = {};
         document.getElementById('tournament-name').textContent =
             'Xét duyệt: ' + (summary.tournamentName || (items[0] && items[0].tournamentName) || 'đăng ký giải');
         document.getElementById('registration-capacity').innerHTML =
@@ -95,7 +97,7 @@
         // Nút duyệt/lệ phí/hàng chờ gắn lại cho các đơn của trang vừa vẽ.
         var first = true;
         Ui.listPager(root, {
-            items: items, pageSize: 8, listClass: 'feature-list', render: cardHtml,
+            items: items, pageSize: 8, listClass: 'feature-list', render: cardHtml, state: pagerState,
             after: function (body) {
                 var ids = Array.prototype.map.call(body.querySelectorAll('article[data-registration-id]'), function (a) { return Number(a.dataset.registrationId); });
                 var pageItems = items.filter(function (it) { return ids.indexOf(it.registrationId) >= 0; });
@@ -112,23 +114,23 @@
     }
 
     function cardHtml(item) {
-            return '<article class="feature-card" data-registration-id="' + item.registrationId + '">' +
-                '<div class="d-flex justify-content-between gap-3 flex-wrap"><div><h3>' +
-                Ui.escapeHtml(item.teamName) + ' [' + Ui.escapeHtml(item.teamTag) + ']</h3>' +
-                '<div class="muted-copy">Nộp: ' +
-                Ui.escapeHtml(item.submittedAt ? Ui.fmtDateTime(item.submittedAt) : '—') +
-                ' · Đồng ý Rulebook v' + Number(item.rulebookVersionAccepted || 0) + '</div></div>' +
-                '<span class="badge ' + statusClass(item.status) + '">' + Ui.escapeHtml(statusLabel(item.status)) + '</span></div>' +
-                (item.reviewNote ? '<p class="field-hint">' + Ui.escapeHtml(item.reviewNote) + '</p>' : '') +
-                '<details class="registration-review-details"><summary>Đội hình (' +
-                (item.lineup || []).length + ')</summary><div class="feature-list mt-3">' +
-                renderLineup(item) + '</div></details>' +
-                '<details class="registration-review-details"><summary>Lịch sử kỷ luật của đội</summary>' +
-                '<div class="discipline-history mt-3">Đang tải...</div></details>' +
-                '<div class="registration-decision-actions"></div>' +
-                '<div class="registration-payment-actions"></div>' +
-                '<div class="registration-waitlist-actions"></div>' +
-                '<div class="review-flash mt-3" aria-live="polite"></div></article>';
+        return '<article class="feature-card" data-registration-id="' + item.registrationId + '">' +
+            '<div class="d-flex justify-content-between gap-3 flex-wrap"><div><h3>' +
+            Ui.escapeHtml(item.teamName) + ' [' + Ui.escapeHtml(item.teamTag) + ']</h3>' +
+            '<div class="muted-copy">Nộp: ' +
+            Ui.escapeHtml(item.submittedAt ? Ui.fmtDateTime(item.submittedAt) : '—') +
+            ' · Đồng ý thể lệ phiên bản ' + Number(item.rulebookVersionAccepted || 0) + '</div></div>' +
+            '<span class="badge ' + statusClass(item.status) + '">' + Ui.escapeHtml(statusLabel(item.status)) + '</span></div>' +
+            (item.reviewNote ? '<p class="field-hint">' + Ui.escapeHtml(item.reviewNote) + '</p>' : '') +
+            '<details class="registration-review-details"><summary>Đội hình (' +
+            (item.lineup || []).length + ')</summary><div class="feature-list mt-3">' +
+            renderLineup(item) + '</div></details>' +
+            '<details class="registration-review-details"><summary>Lịch sử kỷ luật của đội</summary>' +
+            '<div class="discipline-history mt-3">Đang tải...</div></details>' +
+            '<div class="registration-decision-actions"></div>' +
+            '<div class="registration-payment-actions"></div>' +
+            '<div class="registration-waitlist-actions"></div>' +
+            '<div class="review-flash mt-3" aria-live="polite"></div></article>';
     }
 
     function hideManagementUi(message) {
@@ -141,7 +143,8 @@
             '<a class="btn btn-ghost mt-3" href="/registration/organizer.html">Về Giải của tôi</a></div></div>';
     }
 
-    async function load() {
+    // keepPage: tự cập nhật / sau khi duyệt thì giữ trang số đang xem; đổi bộ lọc thì về trang 1.
+    async function load(keepPage) {
         if (!Number.isInteger(tournamentId) || tournamentId <= 0) {
             hideManagementUi('Liên kết thiếu mã giải hợp lệ.');
             return;
@@ -151,7 +154,7 @@
             params.set('status', document.getElementById('status-filter').value);
             params.set('search', document.getElementById('team-search').value.trim());
             var response = await Api.get('/api/tournaments/' + tournamentId + '/registrations?' + params.toString());
-            render(response.data.registrations || [], response.data);
+            render(response.data.registrations || [], response.data, keepPage === true);
         } catch (error) {
             if (error.status === 404 || error.status === 403) {
                 hideManagementUi(error.message || 'Bạn không có quyền quản lý giải này.');
@@ -165,7 +168,7 @@
     var context = {
         tournamentId: tournamentId,
         flash: flash,
-        reload: load
+        reload: function () { return load(true); }
     };
     window.RegistrationReview = context;
 
@@ -180,18 +183,10 @@
             window.clearTimeout(searchTimer);
             searchTimer = window.setTimeout(load, 250);
         });
-        load();
-        // Thời gian thực (04/12): người khác đổi dữ liệu liên quan thì danh sách tự cập nhật, không phải tải lại trang.
-        if (window.EtomsLive) EtomsLive.watch(null, function () { load(); });
-
-        // Mục 10 (17/11): đội nộp đơn/giấy tờ mới thì Ban tổ chức thấy mà không cần tải lại trang — hỏi lại máy chủ
-        // mỗi 30 giây khi tab đang mở. Bỏ qua lượt làm mới nếu đang gõ lý do / ghi chú để không mất chữ đang nhập.
-        window.setInterval(function () {
-            if (document.visibilityState !== 'visible') return;
-            var typing = Array.from(root.querySelectorAll('input, textarea')).some(function (el) {
-                return el === document.activeElement || (el.type !== 'file' && el.value);
-            });
-            if (!typing) load();
-        }, 30000);
+        await load();
+        // Thời gian thực: đội nộp / rút đơn, tải biên lai, nhận suất… thì danh sách tự cập nhật (chủ đề 'tournament:<id>'
+        // lấy từ địa chỉ trang; đơn và lệ phí của giải đều phát chủ đề này). Đang gõ dở lý do từ chối / ghi chú đối soát thì
+        // chờ gõ xong mới vẽ lại. Trước 23/12 trang còn hỏi lại máy chủ mỗi 30 giây — nay bỏ, mất mạng nối lại cũng tự tải.
+        if (window.EtomsLive) EtomsLive.watch(null, function () { return load(true); }, { guard: root });
     });
 })();

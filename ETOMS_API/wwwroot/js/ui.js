@@ -55,6 +55,34 @@ var Ui = (function () {
         });
     }
 
+    // Ô bị trình duyệt chặn khi bấm gửi (required, min, max, minlength, pattern...): bong bóng của trình duyệt tự tắt sau
+    // vài giây và theo ngôn ngữ máy, nên ghi thêm câu tiếng Việt ngay dưới ô (góp ý 08/12: bấm Lưu không thấy báo gì).
+    function nativeInvalidMessage(el) {
+        var v = el.validity;
+        if (v.valueMissing) return el.tagName === 'SELECT' ? 'Vui lòng chọn một mục.' : 'Vui lòng nhập ô này.';
+        if (v.rangeUnderflow) return 'Giá trị nhỏ nhất là ' + el.min + '.';
+        if (v.rangeOverflow) return 'Giá trị lớn nhất là ' + el.max + '.';
+        if (v.tooShort) return 'Cần ít nhất ' + el.minLength + ' ký tự (hiện có ' + el.value.length + ').';
+        if (v.tooLong) return 'Tối đa ' + el.maxLength + ' ký tự.';
+        if (v.typeMismatch) return el.type === 'email' ? 'Email chưa đúng định dạng.' : el.type === 'url' ? 'Liên kết chưa đúng định dạng (bắt đầu bằng https://).' : 'Giá trị chưa đúng định dạng.';
+        if (v.badInput || v.stepMismatch) return 'Vui lòng nhập số nguyên hợp lệ.';
+        if (v.patternMismatch) return el.title || 'Giá trị chưa đúng định dạng.';
+        return '';
+    }
+    document.addEventListener('invalid', function (e) {
+        var el = e.target, box = el && el.closest ? el.closest('.field, .mb-3') : null;
+        var span = box && box.querySelector('[data-field-error]');
+        if (span && !span.textContent) span.textContent = nativeInvalidMessage(el);
+    }, true);
+
+    // Người dùng sửa lại ô nào thì xóa ngay lỗi đang hiện dưới ô đó, không đợi bấm Lưu lần nữa.
+    // Nghe ở pha capture nên chạy TRƯỚC handler của trang: trang nào tự kiểm khi gõ vẫn gán lại lỗi được.
+    document.addEventListener('input', function (e) {
+        var box = e.target && e.target.closest ? e.target.closest('.field, .mb-3') : null;
+        if (!box) return;
+        box.querySelectorAll('[data-field-error]').forEach(function (el) { if (el.textContent) el.textContent = ''; });
+    }, true);
+
     function qs(name) {
         return new URLSearchParams(location.search).get(name);
     }
@@ -102,6 +130,15 @@ var Ui = (function () {
     // roles (tùy chọn): chỉ cho phép các vai trò này; sai vai trò thì hiện thông báo tại trang, trả về null.
     async function requireAuth(roles) {
         var me = await currentUser();
+        if (!me && window.Auth && Auth.serverUnavailable && Auth.serverUnavailable()) {
+            // 22/12: mất kết nối máy chủ / CSDL thì KHÔNG đẩy về trang đăng nhập (phiên vẫn còn), báo tại trang và tự tải lại.
+            var main = document.querySelector('main');
+            if (main) main.innerHTML = '<div class="card-etoms" style="margin-top:24px"><div class="empty">' +
+                '<h3>Chưa tải được trang</h3><p>Máy chủ tạm thời không kết nối được. Trang sẽ tự tải lại sau ít giây.</p>' +
+                '<button type="button" class="btn btn-primary mt-3" onclick="location.reload()">Tải lại ngay</button></div></div>';
+            setTimeout(function () { location.reload(); }, 10000);
+            return null;
+        }
         if (!me) {
             var returnUrl = encodeURIComponent(location.pathname + location.search);
             location.href = '/auth/login.html?returnUrl=' + returnUrl;
@@ -186,12 +223,14 @@ var Ui = (function () {
     // Danh sách dài phía trình duyệt: ô tìm kiếm + phân trang số. Dùng cho danh sách đã tải hết một lần
     // (giải của đơn vị, lịch sử đội, lịch sử trận...). opts: items, render(item) -> html, text(item) -> chuỗi để tìm,
     // pageSize (mặc định 10), placeholder, emptyText, listClass (mặc định feature-list),
-    // wrap(rowsHtml) -> html (bảng: bọc <table>), after(bodyEl) gọi sau mỗi lần vẽ để gắn sự kiện.
+    // wrap(rowsHtml) -> html (bảng: bọc <table>), after(bodyEl) gọi sau mỗi lần vẽ để gắn sự kiện,
+    // state: đối tượng giữ trang số + từ khóa giữa các lần vẽ lại (vd tự cập nhật thời gian thực) — không truyền thì về trang 1.
     function listPager(root, opts) {
         if (!root) return;
         var items = opts.items || [];
         var size = opts.pageSize || 10;
-        var page = 1, keyword = '';
+        var state = opts.state || {};
+        var page = state.page || 1, keyword = state.keyword || '';
         if (!items.length) { root.innerHTML = '<p class="muted-copy mt-3">' + escapeHtml(opts.emptyText || 'Chưa có dữ liệu.') + '</p>'; return; }
         var searchable = items.length > size && typeof opts.text === 'function';
         root.innerHTML = (searchable ? '<div class="list-search"><input type="search" class="input" maxlength="100" placeholder="' +
@@ -213,6 +252,7 @@ var Ui = (function () {
             var list = k ? items.filter(function (it) { return norm(opts.text(it)).indexOf(k) >= 0; }) : items;
             var pages = Math.max(1, Math.ceil(list.length / size));
             if (page > pages) page = pages;
+            state.page = page; state.keyword = keyword;
             var rows = list.slice((page - 1) * size, page * size).map(opts.render).join('');
             body.innerHTML = list.length ? (opts.wrap ? opts.wrap(rows) : rows)
                 : '<p class="muted-copy">Không có mục nào khớp "' + escapeHtml(keyword.trim()) + '".</p>';
@@ -226,7 +266,10 @@ var Ui = (function () {
             root.scrollIntoView({ behavior: 'smooth', block: 'start' });
         });
         var input = root.querySelector('.list-search input');
-        if (input) input.addEventListener('input', function () { keyword = input.value; page = 1; draw(); });
+        if (input) {
+            input.value = input.defaultValue = keyword;   // vẽ lại giữ từ khóa (không tính là "đang gõ dở")
+            input.addEventListener('input', function () { keyword = input.value; page = 1; draw(); });
+        }
         draw();
     }
 

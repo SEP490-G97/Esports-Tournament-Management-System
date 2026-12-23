@@ -20,8 +20,7 @@ public sealed class KeepConnectionOpenInterceptor : DbConnectionInterceptor
     public override InterceptionResult ConnectionOpening(
         DbConnection connection, ConnectionEventData eventData, InterceptionResult result)
     {
-        try { connection.Open(); }
-        catch (Exception ex) when (DbFailover.TrySwitch(ex)) { connection.ConnectionString = DbFailover.Current; connection.Open(); }   // DB chung mất → dự phòng
+        connection.Open();
         return InterceptionResult.Suppress();
     }
 
@@ -29,8 +28,7 @@ public sealed class KeepConnectionOpenInterceptor : DbConnectionInterceptor
         DbConnection connection, ConnectionEventData eventData, InterceptionResult result,
         CancellationToken cancellationToken = default)
     {
-        try { await connection.OpenAsync(CancellationToken.None); }
-        catch (Exception ex) when (DbFailover.TrySwitch(ex)) { connection.ConnectionString = DbFailover.Current; await connection.OpenAsync(CancellationToken.None); }   // DB chung mất → dự phòng
+        await connection.OpenAsync(CancellationToken.None);
         return InterceptionResult.Suppress();
     }
 

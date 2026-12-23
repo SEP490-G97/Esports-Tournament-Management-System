@@ -18,7 +18,7 @@
             if (!card) return;
             var message = '';
             if (item.status === 'WAITLISTED') {
-                message = '<p class="field-hint mt-3">Vị trí hàng chờ FIFO: ' +
+                message = '<p class="field-hint mt-3">Vị trí hàng chờ: ' +
                     Number(item.waitlistPosition) + '.</p>' +
                     '<button type="button" class="btn btn-ghost" data-promote-registration="' +
                     item.registrationId + '"' + (summary.availableSlots < 1 ? ' disabled' : '') +
@@ -38,7 +38,7 @@
 
     async function promote(button, context, registrationId) {
         var confirmation = registrationId === null
-            ? 'Gửi lời mời suất trống cho đội đầu tiên theo thứ tự FIFO? Đội trưởng có 24 giờ để xác nhận.'
+            ? 'Gửi lời mời suất trống cho đội đầu hàng chờ (theo thứ tự gửi đơn)? Đội trưởng có 24 giờ để xác nhận.'
             : 'Gửi lời mời suất trống cho đội đã chọn, kể cả khi không đứng đầu hàng chờ? Đội trưởng có 24 giờ để xác nhận.';
         if (!(await window.etomsConfirm(confirmation, { title: 'Mời đội vào suất trống', okText: 'Gửi lời mời' }))) return;
         button.disabled = true;
